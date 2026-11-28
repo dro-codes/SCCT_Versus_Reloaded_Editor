@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # The MCP server's test suites with g++ (or $CXX), for contributors without
-# MSVC: Reloaded.Editor.Mcp/Embedded.gen.h is generated from
-# Reloaded.Editor.Mcp/Resources, every suite is built with the warnings the
-# project requires and run, then the whole server is linked and runs
-# --self-test. With pwsh on PATH it also checks that embed_resources.ps1, which
-# the Visual Studio build runs, writes the same header as embed_resources.py.
-# It is the same list as tools/test_mcp.cmd; keep the two in step.
+# MSVC: every suite is built with the warnings the project requires and run,
+# then the whole server is linked and runs --self-test, and the embedded
+# resources are checked against Reloaded.Editor.Mcp/Resources. It is the same
+# list as tools/test_mcp.cmd; keep the two in step.
 #   tools/test_mcp.sh [-j jobs] [-k] [build dir]
 # -k keeps going after a failure. Without a build dir the binaries go to a
 # temporary folder that is removed afterwards. Needs bash 4.3 or later.
@@ -37,7 +35,6 @@ suites=(
     "McpBridgeModelTests|tests/McpBridgeModelTests.cpp"
     "McpPlanModelTests|tests/McpPlanModelTests.cpp"
     "McpOpCoverageTests|tests/McpOpCoverageTests.cpp"
-    "McpRecoverModelTests|tests/McpRecoverModelTests.cpp"
     "MapCheckJsonModelTests|tests/MapCheckJsonModelTests.cpp"
     "McpProtocolModelTests|tests/McpProtocolModelTests.cpp"
     "LevelSpecModelTests|tests/LevelSpecModelTests.cpp $W"
@@ -51,7 +48,6 @@ suites=(
     "ImportersTests|tests/ImportersTests.cpp $W $P"
     "PromptsTests|tests/PromptsTests.cpp $W"
     "McpServerTests|tests/McpServerTests.cpp $M/McpServer.cpp $M/Resources.cpp $M/BridgeClient.cpp $M/Tools/SessionTools.cpp $M/Tools/QueryTools.cpp $M/Tools/EscapeTools.cpp $W $P -pthread"
-    "McpRecoverToolsTests|tests/McpRecoverToolsTests.cpp $M/McpServer.cpp $M/Resources.cpp $M/BridgeClient.cpp $M/Tools/SessionTools.cpp $M/Tools/QueryTools.cpp $M/Tools/EscapeTools.cpp $W $P -pthread"
     "McpSpecToolsTests|tests/McpSpecToolsTests.cpp $M/Tools/SpecTools.cpp $M/Tools/IntentTools.cpp $M/Tools/ValidateTools.cpp $W $P -pthread"
     "McpMediaToolsTests|tests/McpMediaToolsTests.cpp $M/Media.cpp $M/Tools/MediaTools.cpp $M/Tools/ImportTools.cpp $W $P -pthread"
     "McpReleaseToolsTests|tests/McpReleaseToolsTests.cpp $M/Tools/ReleaseTools.cpp"
@@ -74,10 +70,6 @@ report()
     echo "test_mcp: FAILED: ${failures[*]}" >&2
     return 1
 }
-
-# Embedded.gen.h is generated, not committed; the script rewrites it only when
-# a resource changed.
-"$PYTHON" tools/mcp/embed_resources.py || { echo "test_mcp: FAILED: embed_resources.py" >&2; exit 1; }
 
 # Build in parallel, each into its own log, then run one at a time.
 declare -A pids
@@ -111,15 +103,6 @@ for suite in "${suites[@]}"; do
     fi
 done
 
-if command -v pwsh > /dev/null 2>&1; then
-    if pwsh -NoProfile -File tools/mcp/embed_resources.ps1 -Output "$out/Embedded.ps.h" > "$out/embed_resources.ps1.log" 2>&1 \
-        && cmp -s "$out/Embedded.ps.h" Reloaded.Editor.Mcp/Embedded.gen.h; then
-        echo "embed_resources.ps1: the same header as embed_resources.py"
-    else
-        echo "--- embed_resources.ps1 failed or wrote a different header than embed_resources.py" >&2
-        tail -n 40 "$out/embed_resources.ps1.log" >&2
-        fail "embed_resources.ps1"
-    fi
-fi
+"$PYTHON" tools/mcp/embed_resources.py --check || fail "embed_resources(--check)"
 
 report

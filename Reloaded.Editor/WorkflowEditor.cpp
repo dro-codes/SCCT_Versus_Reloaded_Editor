@@ -20,6 +20,7 @@
 #include "MapCheckModel.h"
 #include "MapCheckLog.h"
 #include "LightShadowModel.h"
+#include "RecoveredLightsNative.h"
 #include "ReachabilityModel.h"
 #include "LevelSnapshot.h"
 #include "CharacterSkinsModel.h"
@@ -49,6 +50,8 @@
 #include "resource.h"
 #include "Version.h"
 #include <zlib.h>
+#include <bcrypt.h>
+#pragma comment(lib,"bcrypt.lib")
 #include <algorithm>
 #include <chrono>
 #include <deque>
@@ -1477,7 +1480,11 @@ Json CaptureAssembly(const Json& members,const Pose& frame)
         Address a=found->second;
         auto position=TransformPoint(Position(a),frame,true); auto rotation=TransformRotation(RotationOf(a),frame.rotation,true);
         auto text=Workflow::SetProperty(Workflow::SetProperty(actor.text,"Location",VectorText(position)),"Rotation",RotationText(rotation));
+        // StaticMeshInstance is the actor's baked lighting (one MyLevel.StaticMeshInstanceN per mesh actor, made by
+        // Build Lighting). It is not an asset: it belongs to this actor in this map, and a copy placed anywhere gets
+        // its own at the next lighting build. Kept, it made every lit mesh a "map-local asset".
         for(const auto& field:{"Level","Region","XLevel","Name","bSelected","bLightChanged","bMustInitNetChannels"}) text=RemoveProperty(text,field);
+        text=RemoveBakedLighting(text);
         auto tag=NameField(a,"Tag"),event=NameField(a,"Event");
         auto actorClass=Path(Read<Address>(a+0x24));
         result["actors"].push_back({{"name",actor.name},{"class",actorClass},{"path",Path(a)},{"text",text},{"position",position},{"rotation",rotation},{"tag",tag},{"event",event}});
@@ -1498,6 +1505,8 @@ Json CaptureAssembly(const Json& members,const Pose& frame)
         {
             auto target=Find(ref.path);
             if(!target) throw std::runtime_error("Unresolved exported dependency: "+ref.path);
+            // Baked lighting that is named inside a struct or list, where its line could not simply be left out.
+            if(IsA(target,"StaticMeshInstance")) continue;
             if(IsA(a,"Brush") && target==Read<Address>(a+0x238)) continue;
             if(auto outer=Read<Address>(target+0x18);inlineNames.count(Fold(NameOf(target))) && (outer==package || IsA(outer,"Actor"))) continue;
             Address root=target;
@@ -1536,15 +1545,17 @@ Json CaptureAssembly(const Json& members,const Pose& frame)
 Json PlaceAssembly(const Json& definition,const Pose& frame,const std::map<std::string,std::string>& bindings) { return PlaceAssembly(definition,frame,bindings,{}); }
 #include "MagicEventNative.inl"
 #include "MapAuthoringNative.inl"
+#include "PS2ObjectiveNative.inl"
 Json AddObjectiveActor(const Json& owner,const std::string& type)
 {
     MagicCheck(owner);
     auto parent=ResolveIdentity(owner.at("actor"));
-    const bool objective=type=="SBase.SObjective",flag=type=="SBase.SFlag";
-    if(!objective && !flag && type!="SBase.SComputerObjectiveTrigger" && type!="SBase.SBombTargetObjectiveTrigger")
+    const bool objective=type=="SBase.SObjective",flag=type=="SBase.SFlag",ps2Vial=type=="P2_PS2Objectives.PS2Computer";
+    if(!objective && !flag && !ps2Vial && type!="SBase.SComputerObjectiveTrigger" && type!="SBase.SBombTargetObjectiveTrigger")
         throw std::runtime_error("Unsupported objective actor type.");
     if(!parent || (objective?!IsA(parent,"SBase.SMission"):(!IsA(parent,"SBase.SObjective") || IsA(parent,"SBase.SMission"))))
         throw std::runtime_error(objective?"Select one SMission to add an SObjective.":"Select one SObjective to add a trigger.");
+    if(ps2Vial)EnsurePS2ObjectiveResources();
     const char* property=objective?"Objectives":"Triggers";
     auto links=owner.at("values").at(property);
     if(!links.is_array())throw std::runtime_error("Objective links are unavailable.");
@@ -1559,6 +1570,11 @@ Json AddObjectiveActor(const Json& owner,const std::string& type)
     auto position=Position(parent);position[0]+=32;
     auto location=[&](const Vector& p)->Json{return {{"X",std::to_string(p[0])},{"Y",std::to_string(p[1])},{"Z",std::to_string(p[2])}};};
     Json properties={{"Location",location(position)}};
+    if(ps2Vial)
+    {
+        properties["UseRelativeLocation"]=location(Vector{90,0,0});
+        properties["DominationCaptureTime"]="10";
+    }
     Json operations=Json::array();
     if(flag)
     {
@@ -1583,6 +1599,7 @@ Json AddObjectiveActor(const Json& owner,const std::string& type)
 #include "LightingBudgetNative.inl"
 #include "MapCheckNative.inl"
 #include "LightShadowNative.inl"
+#include "RecoveredLightsNative.inl"
 #include "RenderBudgetNative.inl"
 #include "CharacterSkinsNative.inl"
 #include "ObjectivePlayersNative.inl"
@@ -1602,4 +1619,15 @@ Json AddObjectiveActor(const Json& owner,const std::string& type)
 #include "CompareBackupNative.inl"
 #include "MoverNative.inl"
 #include "McpNative.inl"
+}
+
+// Declared in RecoveredLightsNative.h; the reads are in RecoveredLightsNative.inl.
+bool RecoveredLightsNative::ReadLights(void* level,std::vector<LevelLight>& lights,std::vector<std::string>& actorNames,std::string& error,
+    const std::vector<void*>& outsideLevel)
+{
+    return Workflow::Editor::RecoveredLightsReadLights(level,lights,actorNames,error,outsideLevel);
+}
+std::shared_ptr<RecoveredLights::Scene> RecoveredLightsNative::Capture(void* level,double thin,std::string& error)
+{
+    return Workflow::Editor::RecoveredLightsCapture(level,thin,error);
 }

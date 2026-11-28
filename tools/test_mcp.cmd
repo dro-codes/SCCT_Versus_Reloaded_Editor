@@ -5,10 +5,6 @@ rem for Visual Studio. tools/test_mcp.sh is the same list for g++; keep the two
 rem in step. /bigobj: the spec compiler's units exceed 65,279 sections; /utf-8:
 rem the server is built with it, and the tests compare UTF-8 text.
 pushd "%~dp0.."
-rem Embedded.gen.h is generated, not committed: write it from
-rem Reloaded.Editor.Mcp\Resources the way the Visual Studio build does.
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\mcp\embed_resources.ps1
-if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpBridgeModelTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpBridgeModelTests.exe"
 if not "%errorlevel%"=="0" goto failed
 "%TEMP%\McpBridgeModelTests.exe"
@@ -20,10 +16,6 @@ if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpOpCoverageTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpOpCoverageTests.exe"
 if not "%errorlevel%"=="0" goto failed
 "%TEMP%\McpOpCoverageTests.exe"
-if not "%errorlevel%"=="0" goto failed
-cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpRecoverModelTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpRecoverModelTests.exe"
-if not "%errorlevel%"=="0" goto failed
-"%TEMP%\McpRecoverModelTests.exe"
 if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\MapCheckJsonModelTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\MapCheckJsonModelTests.exe"
 if not "%errorlevel%"=="0" goto failed
@@ -76,10 +68,6 @@ if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpServerTests.cpp Reloaded.Editor.Mcp\McpServer.cpp Reloaded.Editor.Mcp\Resources.cpp Reloaded.Editor.Mcp\BridgeClient.cpp Reloaded.Editor.Mcp\Tools\SessionTools.cpp Reloaded.Editor.Mcp\Tools\QueryTools.cpp Reloaded.Editor.Mcp\Tools\EscapeTools.cpp Reloaded.Editor\WorkflowModel.cpp Reloaded.Editor\RecoveredPolygonImport.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpServerTests.exe"
 if not "%errorlevel%"=="0" goto failed
 "%TEMP%\McpServerTests.exe"
-if not "%errorlevel%"=="0" goto failed
-cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpRecoverToolsTests.cpp Reloaded.Editor.Mcp\McpServer.cpp Reloaded.Editor.Mcp\Resources.cpp Reloaded.Editor.Mcp\BridgeClient.cpp Reloaded.Editor.Mcp\Tools\SessionTools.cpp Reloaded.Editor.Mcp\Tools\QueryTools.cpp Reloaded.Editor.Mcp\Tools\EscapeTools.cpp Reloaded.Editor\WorkflowModel.cpp Reloaded.Editor\RecoveredPolygonImport.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpRecoverToolsTests.exe"
-if not "%errorlevel%"=="0" goto failed
-"%TEMP%\McpRecoverToolsTests.exe"
 if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpSpecToolsTests.cpp Reloaded.Editor.Mcp\Tools\SpecTools.cpp Reloaded.Editor.Mcp\Tools\IntentTools.cpp Reloaded.Editor.Mcp\Tools\ValidateTools.cpp Reloaded.Editor\WorkflowModel.cpp Reloaded.Editor\RecoveredPolygonImport.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpSpecToolsTests.exe"
 if not "%errorlevel%"=="0" goto failed

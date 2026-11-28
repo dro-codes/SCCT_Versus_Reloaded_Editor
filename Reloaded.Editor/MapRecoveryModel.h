@@ -27,6 +27,7 @@ namespace MapRecoveryModel
         Merging,
         Materials,
         Assets,
+        Lights,
         Importing,
         BuildingGeometry,
         Lighting,
@@ -54,6 +55,7 @@ namespace MapRecoveryModel
             {"Merging fragmented geometry", 7},
             {"Restoring surface materials", 6},
             {"Preserving embedded assets", 2},
+            {"Recovering lost lights", 8},
             {"Importing the source map", 4},
             {"Building geometry", 28},
             {"Restoring lighting", 24},
@@ -84,28 +86,6 @@ namespace MapRecoveryModel
         const double done = before + Info(stage).weight * fraction;
         return static_cast<int>(std::floor(done * 100.0 / total + 1e-9));
     }
-
-    // The package recovery moves a map's embedded assets to, named after the
-    // recovered map: <stem>_Assets, anything but ASCII letters, digits and
-    // underscores made an underscore, and Recovery_ before a leading digit.
-    inline std::string AssetPackageName(const std::string& stem)
-    {
-        std::string name = stem + "_Assets";
-        for (auto& c : name)
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) c = '_';
-        if (name.front() >= '0' && name.front() <= '9') name.insert(0, "Recovery_");
-        return name;
-    }
-    // OBJ SAVEPACKAGE is handed that package's file relative to System,
-    // "..\Packages\StaticMeshes\<name>.usx", which must stay under 79
-    // characters: a recovered map's name is at most 42 characters, 33 when
-    // it starts with a digit.
-    constexpr size_t kAssetPathLimit = 79;
-    inline size_t AssetPathLength(const std::string& stem)
-    {
-        return std::string("..\\Packages\\StaticMeshes\\").size() + AssetPackageName(stem).size() + std::string(".usx").size();
-    }
-    inline bool AssetFileFits(const std::string& stem) { return AssetPathLength(stem) < kAssetPathLimit; }
 
     // Saving writes the playable and source maps; from there on a cancel
     // would leave files the user did not ask for, so the stage runs to the end.
@@ -138,6 +118,20 @@ namespace MapRecoveryModel
         std::size_t polygons = 0;       // polygons written for the editor (all brushes)
         std::size_t unifiedSurfaces = 0;
         std::size_t actors = 0;
+        // What a tolerant recovery left out or stood in for (all listed in
+        // the report's rows).
+        std::size_t cellsLeftOut = 0;      // open to the outside, degenerate, or slivers
+        std::size_t brushesLeftOut = 0;    // brushes the editor could not import
+        std::size_t unsurfacedWalls = 0;   // brushes with a wall the compiled map drew nothing on (invisible)
+        std::size_t undividedSurfaces = 0; // faces whose material divisions could not be kept
+        std::size_t spaceProbes = 0;       // solid/empty samples compared after the rebuild
+        std::size_t spaceMisses = 0;       // samples the rebuild left different
+        // Lights the cook stripped, brought back (all listed in the report).
+        std::size_t lightsKeptInFile = 0;       // still in the compiled file, outside the level
+        std::size_t lightsFromEditorCopy = 0;   // from the editor copy with this map's lightmaps
+        std::size_t lightsFromOlderCopy = 0;    // from an editor copy of another bake, checked against this one
+        std::size_t lightsFitted = 0;           // stand-ins fitted to the lightmaps
+        std::size_t lightsToReview = 0;         // of those, ones the lightmaps do not confirm
     };
 
     inline std::string Thousands(std::size_t value)
@@ -180,6 +174,41 @@ namespace MapRecoveryModel
         else
             text += "\r\nMerging was off (File > Merge Recovered Geometry): only cells sharing whole faces were joined, "
                     "as recovery always has; no brushes were grown and no surfaces combined.";
+        if (counts.cellsLeftOut || counts.brushesLeftOut || counts.unsurfacedWalls || counts.undividedSurfaces)
+        {
+            text += "\r\nStood in for:";
+            const char* separator = " ";
+            auto add = [&](std::size_t count, const char* what)
+            {
+                if (!count) return;
+                text += separator + Thousands(count) + what;
+                separator = ", ";
+            };
+            add(counts.cellsLeftOut, " cells left out");
+            add(counts.brushesLeftOut, " brushes left out");
+            add(counts.unsurfacedWalls, " brushes with a wall the compiled map drew nothing on (kept invisible)");
+            add(counts.undividedSurfaces, " faces given one material");
+            text += ".";
+        }
+        if (counts.lightsKeptInFile || counts.lightsFromEditorCopy || counts.lightsFromOlderCopy || counts.lightsFitted)
+        {
+            text += "\r\nLights the cook stripped:";
+            const char* separator = " ";
+            auto add = [&](std::size_t count, const char* what)
+            {
+                if (!count) return;
+                text += separator + Thousands(count) + what;
+                separator = ", ";
+            };
+            add(counts.lightsKeptInFile, " still in the compiled file");
+            add(counts.lightsFromEditorCopy, " from the map's editor copy");
+            add(counts.lightsFromOlderCopy, " from an editor copy of another bake");
+            add(counts.lightsFitted, " stand-ins fitted to the lightmaps");
+            text += counts.lightsToReview ? "; " + Thousands(counts.lightsToReview) + " to check." : ".";
+        }
+        if (counts.spaceMisses)
+            text += "\r\nSpace: " + Thousands(counts.spaceMisses) + " of " + Thousands(counts.spaceProbes)
+                + " solid/empty samples differ from the compiled map; the report lists where.";
         return text;
     }
 

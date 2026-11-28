@@ -79,13 +79,15 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `skins.settings`
 - `objectiveplayers.state`
 - `conveyor.state`
-- `prefab.instances` {} → the map's linked prefab instances, each with its live members
-- `prefab.counts` {} → {assembly id: linked instances in the map}
-- `objimport.preview` {file, package, group, name, scale, up (y|z), collision (none|box|polygons|groups|parts|file), split, partTriangles}: what Import OBJ would make, changing nothing
-- `mover.selected` {} → the one selected mover's identity, or null
-- `mover.state` {actor} → {actor, name, class, revision, path, location, rotation, values, choices, triggeredBy, triggers}
-- `mover.outline` {actor}
-- `mover.candidates` {actor}: the triggers mover.wire can point at it
+- `mover.selected` {} → the SMover selected in the Mover Workbench
+- `mover.state` {actor} → the mover's keys, settings and current pose
+- `mover.outline` {actor} → the mover's path outline for the viewports
+- `mover.candidates` {actor} → actors that could trigger this mover
+- `prefab.counts` {} → how many linked instances each prefab has
+- `prefab.instances` {} → the linked prefab instances in the open map
+- `prefab.selectinstance` {} → selects the actors of the instance under the selection
+- `prefab.selectall` {assembly} → selects every instance of a prefab
+- `objimport.preview` {file, package, group, name, scale, up} → previews an OBJ import without writing
 
 ## Undoable
 
@@ -153,20 +155,20 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `stairs.remove` {surfaces}
 - `settings.edit` {snapshot (from settings.inspect), changes {property: value}}
 - `ge.add` {command: ZL|HOH|PIPE|LADDER|FENCE|POLE|LG, points}
-- `mover.path` {actor, path, label}: the Mover Workbench's key list
-- `mover.settings` {actor, changes {setting: value as text}}
-- `mover.wire` {actor, trigger}: the trigger's Event to the mover's Tag
-- `prefab.selectinstance` {}: the selection's linked prefab instance
-- `prefab.selectall` {assembly}: every linked instance of the assembly (the selection's when empty)
-- `prefab.place` (not joinable) {assembly (id or name), position, rotation, bindings}: a linked copy, filed in its own Group
+- `ge.delete` {} → removes the geometric event selected in GE mode (no target args; select it there first)
 - `surface.texture` (not joinable) {texture, surfaces | brushes, faces}: faces by where their normal points (floor, ceiling, +X, -X, +Y, -Y)
+- `mover.path` {actor, path, label} → sets the mover's keyframe path
+- `mover.settings` {actor, changes} → changes the mover's settings (InitialState, MoveTime, …)
+- `mover.wire` {actor, trigger} → wires a trigger to the mover
+- `prefab.place` {assembly, position, rotation, bindings} → places a linked prefab instance
+- `prefab.update` {} → updates a prefab definition from the selected instance
+- `prefab.break` {} → breaks the link on the selected instance (its actors stay as ordinary actors)
 
 ## File
 
 - `map.new` {discard} → editor.state
-- `map.open` {path, discard} → editor.state; a compiled map in Packages\Maps is refused as compiled_map (use `map.recover`)
+- `map.open` {path, discard} → editor.state
 - `map.save` {path, overwrite} → {file}
-- `map.recover` {source, destination, merge, keepXboxOnly, discard, maxRows} → {ok, file, source, merge, keepXboxOnly, seconds, summary, counts, categories, rows, rowsTotal, report, folder}; a dry run → {dryRun, source, destination, merge, keepXboxOnly, imports, missing, sourceBytes, checks}. Only on its own: workflow_request refuses it (use_map_recover), and in a plan (not_in_plan; the server refuses any plan holding it, the editor one of more than one step); map_recover runs it. Progress {stage, stageIndex, percent}; cancellable until it saves. Refused: source_map, destination_exists, unsaved_changes, missing_packages (details.missing), busy
 - `asset.texture` {file, package, group, name, format, mips, masked, alphaTexture, lodSet}: the map's own package only
 - `asset.mesh` {file (.ase), package, group, name, collision}: the map's own package only
 - `package.save` {package, overwrite}: the map's own package only
@@ -180,10 +182,8 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `emitterlib.save` {entry, members, map}
 - `emitterlib.delete` {id}
 - `emitterlib.update` {id}
-- `objimport.import` {file, package (MyLevel is the map), group, name, scale, up, collision, split, partTriangles, place}: File > Import OBJ Mesh; with place, the meshes go where the viewport was last clicked in one Undo step. The meshes and the .mtl's textures go only into MyLevel or the map's own <Map>_<name> package, such as <Map>_STM, else refused before anything runs: not_map_owned, package_name (<Map>, Amb_<Map>, or a base name another kind of package has), unsaved_map (a <Map>_ package before the map's first save)
-- `prefab.save` {name, members}: the selection (or members) as a new assembly in the library
-- `prefab.update` {}: the selection's instance becomes its prefab's content and the map's other linked copies are rebuilt in one Undo step; the library keeps the new content
-- `prefab.break` {}: the selection's instance leaves its Group and the library's record of it goes
+- `objimport.import` {file, package, group, name, scale, up} → imports an OBJ as a static mesh into the map's own package
+- `prefab.save` {name, members} → saves the selection as a new prefab in the library
 
 ## Build
 
@@ -226,5 +226,5 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `characters.close`
 - `characters.state`
 - `characters.camera` {camera}
-- `mover.preview` {actor, position, rotation}
-- `mover.restore`
+- `mover.preview` {actor, position, rotation} → moves the live mover to a preview pose outside the undo model
+- `mover.restore` {} → restores a mover from its preview pose

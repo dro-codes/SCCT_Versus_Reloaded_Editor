@@ -1,9 +1,9 @@
 #pragma once
 #include <windows.h>
 #include "WorkflowModel.h"
-#include <filesystem>
 #include <string>
 #include <vector>
+#include <filesystem>
 namespace MapAuthoringDialog
 {
     constexpr UINT Export=40934,Import=40935;
@@ -23,20 +23,15 @@ namespace MapAuthoringDialog
         const char* placement=nullptr; // WindowPlacement key, or none
         std::vector<ReviewRow> rows;
     };
-    // True when the apply button closed it; ticked then holds the ticked rows, in order. Only one change list is
-    // open at a time: a second while one is open throws.
+    // True when the apply button closed it; ticked then holds the ticked rows, in order.
     bool Show(HWND owner,const Review& review,std::vector<size_t>* ticked=nullptr);
     // A list cell: UTF-8 to UTF-16, line breaks to spaces, long values shortened.
     std::wstring Cell(const std::string& text);
-    // The change preview Import Map from JSON shows (preview: PreviewMapAuthoring's
-    // {rows, tally, note}; document: {map, description} at least), for the MCP
-    // bridge's approval. A nested modal loop over owner (Show); true when the user
-    // chose Approve.
-    bool Approve(HWND owner,const Workflow::Json& preview,const Workflow::Json& document);
-    // Closes an open change list as Cancel (its Show returns false); nothing when none is open.
+    // The MCP bridge's approval: shows preview/document through Show() and returns
+    // true when the user chose Approve (preview: PreviewMapAuthoring's {rows, tally,
+    // note}; document: {map, description} at least). One at a time; CancelReview()
+    // closes an open one as Cancel, Reviewing() says whether one is open.
+    bool ReviewChange(HWND owner,const Workflow::Json& preview,const Workflow::Json& document);
     void CancelReview();
     bool Reviewing();
-    // Streams a document to path as indented JSON, through a temporary file
-    // beside it, refusing more than 256 MiB. Throws when it cannot be written.
-    void WriteExport(const std::filesystem::path& path,const Workflow::Json& document);
 }

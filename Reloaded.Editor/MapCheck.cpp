@@ -418,7 +418,7 @@ Report Measure()
     Logger::log("MapCheck: " + std::to_string(report.problems.size()) + " problem(s) (" + std::to_string(report.Count(Severity::Error)) + " errors, "
                 + std::to_string(report.Count(Severity::Warning)) + " warnings) in " + std::to_string(scene.actors.size()) + " actors, "
                 + std::to_string(scene.bsp.nodes.size()) + " nodes, " + std::to_string(report.zones) + " zones, " + std::to_string(scene.portals.size())
-                + " portal surfaces, " + std::to_string(scene.meshes.size()) + " static meshes; stock entries " + std::to_string(scene.stock.size()));
+                + " portal surfaces; stock entries " + std::to_string(scene.stock.size()));
     for (const auto& p : report.problems)
         Logger::log(std::string("MapCheck: ") + SeverityName(p.severity) + " [" + p.check + "] " + p.message);
     return report;

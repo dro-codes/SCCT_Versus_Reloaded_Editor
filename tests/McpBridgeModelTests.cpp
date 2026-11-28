@@ -42,9 +42,6 @@ void Policies()
     Check(Bridge::FindPolicy("exec")->policy==Bridge::Policy::Raw,"exec raw");
     Check(!Bridge::FindPolicy("no.such.op"),"unknown op");
     Check(!Bridge::FindPolicy("surface.texture")->joinable,"surface texturing keeps its own step");
-    Check(Bridge::FindPolicy("map.recover")->policy==Bridge::Policy::File && !Bridge::FindPolicy("map.recover")->joinable,"map.recover writes files");
-    // A running call stops on a cancel only when its op reads the flag.
-    for(const auto& p:Bridge::OpPolicies())Check(Bridge::Cancellable(p.name)==(std::string(p.name)=="map.recover"),"only map.recover is cancellable while it runs");
     for(const auto& op:Bridge::OpList())Check(op.at("policy")!="blocked","blocked ops are not advertised");
     Check(!Bridge::Mutates(Bridge::Policy::Read) && Bridge::Mutates(Bridge::Policy::File),"mutates");
 }
@@ -90,8 +87,6 @@ void Guards()
     in={};in.depth=1;in.approvalPending=true;Check(Guard::BusyReason(in,read)=="approval_pending","re-entry during review");
     in={};in.minimised=true;Check(Guard::BusyReason(in,read,true)=="minimised" && Guard::BusyReason(in,read).empty(),"minimised only for screenshots");
     in={};in.startupDialog="Update available";Check(Guard::BusyReason(in,read)=="startup_dialog","startup window");
-    in={};in.moverPreview=true;Check(Guard::BusyReason(in,read).empty() && Guard::BusyReason(in,write)=="mover_preview" && Guard::BusyReason(in,*Bridge::FindPolicy("map.save"))=="mover_preview",
-          "a mover preview blocks edits and saves, not reads");
     Check(!Guard::BusyHint("modal").empty(),"hint");
 }
 int main()
