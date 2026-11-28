@@ -111,6 +111,17 @@ Worth adding, as the wine harness below runs them only against stubs:
   `not_map_owned`, the package file untouched; `optimise.release` with a
   `folder` outside `Releases`, the work folder and `WriteRoots`: `refused` /
   `outside_write_roots`;
+- Map Settings: `mapsettings.get` on `map.new` gives `unsaved_map`, on a map
+  saved but not reopened `no_map_settings`, and on `McpProbeD` after an
+  editor restart `editable:true` with `values.MapName` and each `Modes`
+  entry's fields as `schema` lists them (the tests assume the wiki's
+  eight); `mapsettings.set {changes:{MapName}}` then `map.save` writes the
+  name into `McpProbeD-i.utc` (that `LOADMAPPROP` keeps the edited object and
+  `SAVEMAPPROP` saves it, not a copy), Edit > Undo reaches it or not, and
+  its `revert` puts it back; `dryRun` changes nothing;
+- `object.set` on a stock texture: `refused` / `not_map_owned`, nothing
+  changed; on a `McpProbeD_TXT` texture's `bClimbable`: written, `before`
+  stale after a change made in its Properties, `package.save` keeps it;
 - with `AllowRawExec=1`: `exec` of `SAVEMAPPROP`, `MAP EXPORT FILE=...` and
   `EXEC <file>` refused (`denied_command`), also when punctuation ends the
   word as the engine's ParseCommand allows (`QUIT;`, `EXEC"x"`,

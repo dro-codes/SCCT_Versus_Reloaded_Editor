@@ -199,7 +199,9 @@ namespace Mcp::Bridge
     inline bool Cancellable(const std::string& op) { return op == "map.recover"; }
     // Ops whose dry run is their own: a plan's dry run runs their checks (the
     // handler sees McpOps::Current().dryRun) instead of only listing them.
-    inline bool PreviewsItself(const std::string& op) { return op == "map.recover"; }
+    // object.set and mapsettings.set check the change against the object as
+    // it is and write nothing.
+    inline bool PreviewsItself(const std::string& op) { return op == "map.recover" || op == "object.set" || op == "mapsettings.set"; }
 
     // Error codes a result can carry; the busy reasons say what to wait for.
     namespace Code

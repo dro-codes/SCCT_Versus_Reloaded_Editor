@@ -1,0 +1,53 @@
+{
+ "package": "NEWD-i",
+ "file": "C:\\Games\\SCCT Versus\\Packages\\Textures\\NEWD-i.utc",
+ "saved": true,
+ "settings": true,
+ "settingsInFile": true,
+ "exports": 5,
+ "textures": {},
+ "path": "NEWD-i.MapSettings",
+ "class": "SBase.SMapSettings",
+ "editable": true,
+ "save": "map.save (it writes Packages\\Textures\\NEWD-i.utc)",
+ "values": {
+  "MapName": "\"New Map\"",
+  "ExpliMapInBriefSpy": "\"\"",
+  "ExpliMapInBriefSentry": "\"\"",
+  "IsAmateur": "False",
+  "LegendMap": "\"\"",
+  "LegendMapInBrief": "\"\"",
+  "Modes": [
+   {"GameModeId": "GM_DiskHunt", "Handicap": "6", "NumDisksMax": "8", "RespawnTime": "12.000000", "ScoreLimit": "4", "SentriesLives": "3", "SpiesLives": "3", "TimeLimit": "15.000000"}
+  ],
+  "ModesStrings": [
+   {"ExplicationModeSentry": "\"Guard the disks.\"", "ExplicationModeSpy": "\"Find the disks.\"", "ExpliModeInBriefSentry": "\"\"", "ExpliModeInBriefSpy": "\"\"",
+    "LegendModeInBriefSentry": "\"\"", "LegendModeInBriefSpy": "\"\""}
+  ]
+ },
+ "schema": {
+  "MapName": {"kind": "StrProperty", "category": "SMapSettings"},
+  "ExpliMapInBriefSpy": {"kind": "StrProperty", "category": "SMapSettings"},
+  "ExpliMapInBriefSentry": {"kind": "StrProperty", "category": "SMapSettings"},
+  "IsAmateur": {"kind": "BoolProperty", "choices": ["False", "True"], "category": "SMapSettings"},
+  "LegendMap": {"kind": "StrProperty", "category": "SMapSettings"},
+  "LegendMapInBrief": {"kind": "StrProperty", "category": "SMapSettings"},
+  "Modes": {"kind": "ArrayProperty", "category": "SMapSettings", "inner": {"kind": "StructProperty", "fields": {
+   "GameModeId": {"kind": "ByteProperty", "choices": ["GM_Undefined", "GM_Multi", "GM_DiskHunt", "GM_DeathMatch"]},
+   "Handicap": {"kind": "IntProperty"},
+   "NumDisksMax": {"kind": "IntProperty"},
+   "RespawnTime": {"kind": "FloatProperty"},
+   "ScoreLimit": {"kind": "IntProperty"},
+   "SentriesLives": {"kind": "IntProperty"},
+   "SpiesLives": {"kind": "IntProperty"},
+   "TimeLimit": {"kind": "FloatProperty"}}}},
+  "ModesStrings": {"kind": "ArrayProperty", "category": "SMapSettings", "inner": {"kind": "StructProperty", "fields": {
+   "ExplicationModeSentry": {"kind": "StrProperty"},
+   "ExplicationModeSpy": {"kind": "StrProperty"},
+   "ExpliModeInBriefSentry": {"kind": "StrProperty"},
+   "ExpliModeInBriefSpy": {"kind": "StrProperty"},
+   "LegendModeInBriefSentry": {"kind": "StrProperty"},
+   "LegendModeInBriefSpy": {"kind": "StrProperty"}}}}
+ },
+ "unavailable": {}
+}

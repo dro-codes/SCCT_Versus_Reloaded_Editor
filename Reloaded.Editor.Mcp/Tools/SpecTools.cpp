@@ -403,7 +403,8 @@ namespace
     }
 
     // ------------------------------------------------- Map Settings and more
-    // What a person does when the bridge cannot write SMapSettings.
+    // What a person does when the editor refuses SMapSettings (no file yet,
+    // or none in <Map>-i until the saved map is reopened).
     Json MapSettingsSteps()
     {
         return Json::array({
@@ -443,7 +444,8 @@ namespace
         return lines;
     }
     // The optional post steps' outcome: Map Settings, interface textures, the
-    // minimap. results is null for a preview.
+    // minimap. results is null for a preview, whose failed are the steps the
+    // editor's dry run says would fail (Map Settings check themselves).
     void FileSteps(const Json& plan, const std::map<std::string, Json>* results, const Json& failed, Json& report, Json& warnings)
     {
         for (const auto& step : plan.value("post", Json::array()))
@@ -455,13 +457,17 @@ namespace
             {
                 const auto changes = step.at("args").value("changes", Json::object());
                 Json block{{"applied", ran}, {"values", changes}, {"checklist", Checklist(changes)}};
-                if (!results) block["note"] = "Runs on apply. This editor may not be able to write SMapSettings over the bridge; if not, the result lists the manual steps.";
+                if (!results)
+                {
+                    block["note"] = "Runs on apply: the editor checks the values against the map's SMapSettings (<Map>-i.MapSettings) and writes them; the map save keeps them.";
+                    if (failure) { block["error"] = error; block["steps"] = MapSettingsSteps(); }
+                }
                 else if (ran) block["result"] = results->at(id);
                 else
                 {
                     block["error"] = error.empty() ? std::string("mapsettings.set did not run.") : error;
                     block["steps"] = MapSettingsSteps();
-                    warnings.push_back("Map Settings were NOT written: the editor cannot set SMapSettings over the bridge. Enter mapSettings.checklist by hand (mapSettings.steps).");
+                    warnings.push_back("Map Settings were NOT written: " + Text(block, "error") + " Until then, mapSettings.checklist and mapSettings.steps are the way by hand.");
                 }
                 report["mapSettings"] = block;
             }
@@ -828,6 +834,7 @@ Json Tools::LevelBuild(ToolContext& c, const Json& context, const Json& spec, co
         bool checked = true;
         try { Plan::Check(compiled.plan); }
         catch (const std::exception& e) { checked = false; warnings.push_back(std::string("The editor was not asked for a preview: the plan is not valid (") + e.what() + ")."); }
+        Json previewErrors;
         if (mapOpen && checked)
         {
             c.progress(2, 4, "Previewing in the editor");
@@ -837,12 +844,13 @@ Json Tools::LevelBuild(ToolContext& c, const Json& context, const Json& spec, co
             report["previewTotal"] = rows.size();
             if (dry.is_object() && dry.contains("errors") && dry.at("errors").is_object() && !dry.at("errors").empty())
             {
-                report["previewErrors"] = dry.at("errors");
-                for (auto it = dry.at("errors").begin(); it != dry.at("errors").end(); ++it)
+                previewErrors = dry.at("errors");
+                report["previewErrors"] = previewErrors;
+                for (auto it = previewErrors.begin(); it != previewErrors.end(); ++it)
                     warnings.push_back("Step " + it.key() + " would fail as the map is now: " + (it.value().is_string() ? it.value().get<std::string>() : it.value().dump()));
             }
         }
-        FileSteps(compiled.plan, nullptr, Json(), report, warnings);
+        FileSteps(compiled.plan, nullptr, previewErrors, report, warnings);
         const auto png = PlanPicture(compiled, {{"maxEdge", 1024}, {"title", mapName}});
         images.push_back(ImageContent(Bridge::Base64(png)));
         std::string text = "Preview of " + tool + " for " + (mapName.empty() ? std::string("the map") : mapName) + ", nothing changed: it would create " + Tally(effect.created) + ", change " +
@@ -922,7 +930,9 @@ Json Tools::LevelBuild(ToolContext& c, const Json& context, const Json& spec, co
         auto n = [&](const char* key) { return mc.is_object() && mc.contains(key) && mc.at(key).is_number() ? static_cast<size_t>(mc.at(key).get<double>()) : size_t{0}; };
         text += " Map Check: " + Count(n("errors"), "error") + ", " + Count(n("warnings"), "warning") + ".";
     }
-    if (report.contains("mapSettings") && !report.at("mapSettings").value("applied", false)) text += " Map Settings were NOT written: enter mapSettings.checklist by hand.";
+    if (report.contains("mapSettings"))
+        text += report.at("mapSettings").value("applied", false) ? std::string(" Map Settings written") + (saved ? " and saved." : "; save the map to keep them.")
+                                                                 : std::string(" Map Settings were NOT written (mapSettings.error).");
     text += " " + findingText + ".";
     if (blocking) text += " Built with force despite the errors.";
     report["summary"] = text;

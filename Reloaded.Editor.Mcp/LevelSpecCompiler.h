@@ -3748,7 +3748,9 @@ namespace Mcp::Spec
         out.sidecar = {{"format", "scct.level-sidecar"}, {"version", 1}, {"map", mapName}, {"hash", Hash(normalised)}, {"spec", normalised},
                        {"brushMode", options.brushMode}, {"pieces", sidecarPieces}, {"actors", sidecarActors}, {"ges", gesBuilt}};
         steps.push_back(Step("sidecar", "mcp.sidecar.set", {{"sidecar", out.sidecar}}));
-        // post: build, check, save, settings files, screenshot.
+        // post: build, check, Map Settings, save, interface textures,
+        // screenshot. The settings go before the save, which writes them into
+        // <Map>-i.utc; the interface textures after it, as they need its name.
         if (options.build)
         {
             post.push_back(Step("build", "design.build", Json::object()));
@@ -3770,12 +3772,12 @@ namespace Mcp::Spec
         }
         else if (!now.surfaces.empty())
             out.diagnostics.push_back({"info", "geometry.surface", "/geometry/surfaces", "Surfaces of Map Design pieces are textured after a geometry build; this build has none.", ""});
-        if (!options.save.empty()) post.push_back(Step("save", "map.save", {{"path", options.save}}));
         if (!now.mapSettings.is_null())
         {
             post.push_back(Step("mapsettings", "mapsettings.set", {{"changes", now.mapSettings}}, true));
-            out.diagnostics.push_back({"info", "settings.restart", "/settings", "SMapSettings exist only once the map is saved, closed and opened again; if mapsettings.set reports none, use editor_restart and build again.", "map-settings"});
+            out.diagnostics.push_back({"info", "settings.restart", "/settings", "SMapSettings exist only once the map is saved, closed and opened again; if mapsettings.set reports none (no_map_settings), use editor_restart and build again.", "map-settings"});
         }
+        if (!options.save.empty()) post.push_back(Step("save", "map.save", {{"path", options.save}}));
         for (size_t i = 0; i < now.interfaceTextures.size(); ++i)
             post.push_back(Step("interface" + std::to_string(i + 1), "interface.texture", now.interfaceTextures[i], true));
         if (options.screenshot) post.push_back(Step("screenshot", "view.screenshot", {{"viewport", "top"}, {"maxEdge", 1024}}));

@@ -227,6 +227,22 @@ namespace
             auto settings = WithoutSchema(Call(c, "settings.inspect"), schema);
             return Ok(settings, "The LevelInfo's editable properties (Level Properties in the wiki: level-properties). Change them through map_settings or level_build.");
         }
+        if (what == "mapsettings")
+        {
+            auto settings = WithoutSchema(Call(c, "mapsettings.get"), schema);
+            if (!settings.value("editable", false))
+                return Ok(settings, "No Map Settings to read (" + String(settings, "reason") + "): " + String(settings, "message") + " saved and textures describe the file on disk.");
+            return Ok(settings, "Map Settings (SMapSettings, " + String(settings, "path") + ") as the editor holds them; saved and textures describe " + String(settings, "package") +
+                                    ".utc on disk. Change them with map_settings; values are the before mapsettings.set checks.");
+        }
+        if (what == "object")
+        {
+            const auto path = RequireString(a, "path");
+            auto object = WithoutSchema(Call(c, "object.inspect", {{"path", path}}), schema);
+            return Ok(object, path + ": " + Count(object.value("values", Json::object()).size(), "editable property", "editable properties") +
+                                  (object.value("writable", false) ? "; workflow_request object.set {path, properties, before} changes it (not undoable: its result has revert)."
+                                                                   : "; read-only over MCP (" + String(object, "reason") + "): only the map's own packages are written."));
+        }
         if (what == "schema")
         {
             const auto classes = Strings(a, "classes");
@@ -586,20 +602,20 @@ void RegisterQueryTools(Registry& registry)
         t.name = "map_query";
         t.title = "Read the map";
         t.description =
-            "Reads the open map without changing it. what:\n"
-            "- summary: file, unsaved state, revision, actor counts by class, spawns per team, missions, objectives, security, cameras, quick notes.\n"
-            "- actors: live actors filtered by classes (IsA, any of), tags, names, near {at, radius}, box {min, max}, selected; fields [names] or \"all\" adds their "
-            "values; paged by limit (default 200) and cursor (the previous result's next).\n"
-            "- actor: one actor (path, name or {path, class}) with every editable value and its links (includeSchema: its property schema); these values are the "
-            "before that actors_edit and map-changes updates must match.\n"
-            "- level (Level Properties), schema (property schemas, enum choices, writability of classes), assets (loaded assets of kind matching query), wiring "
-            "(Tag/Event links, with the unresolved ones), spawns, missions, security, cameras, lights, stages (story sectors), design (blockout brushes with "
-            "bounds), ges, spec (the level spec last applied).\n"
-            "- recovery: map_recover's Recovery Report for the open map or file (a recovered map or its Recovery.txt; offline): categories with what to do, "
-            "rows by category, limit (200) and offset.";
+            "Reads the open map. what:\n"
+            "- summary: file, unsaved state, revision, actors by class, spawns per team, missions, objectives, security, cameras, notes.\n"
+            "- actors: live actors by classes (IsA, any of), tags, names, near {at, radius}, box {min, max}, selected; fields [names] or \"all\" adds their "
+            "values; paged by limit (default 200) and cursor (the last result's next).\n"
+            "- actor: one actor (path, name or {path, class}) with its editable values and links (includeSchema adds the schema): the before that actors_edit "
+            "and map-changes updates must match.\n"
+            "- level (Level Properties), mapsettings (Map Settings and the <Map>-i file), object (path: a loaded non-actor object), schema "
+            "(classes' property schemas and writability), assets (loaded assets of kind matching query), wiring (Tag/Event links, unresolved too), "
+            "spawns, missions, security, cameras, lights, stages (story sectors), design (blockout brushes with bounds), ges, spec (the level spec last applied).\n"
+            "- recovery: map_recover's Recovery Report of the open map or file (a recovered map or its Recovery.txt; offline): categories (what to do), "
+            "rows by category, limit (200), offset.";
         t.inputSchema = S::Input(
-            {{"what", S::Enum({"summary", "actors", "actor", "level", "schema", "assets", "wiring", "spawns", "missions", "security", "cameras", "lights", "stages", "design", "ges", "spec", "recovery"},
-                              "What to read.")},
+            {{"what", {{"type", "string"}, {"enum", {"summary", "actors", "actor", "level", "mapsettings", "object", "schema", "assets", "wiring", "spawns", "missions", "security",
+                                                      "cameras", "lights", "stages", "design", "ges", "spec", "recovery"}}}},
              {"classes", S::Array({{"type", "string"}}, "actors: class names or paths (IsA). schema: the classes.")},
              {"tags", {{"type", "array"}, {"items", {{"type", "string"}}}}},
              {"names", {{"type", "array"}, {"items", {{"type", "string"}}}}},
@@ -610,6 +626,7 @@ void RegisterQueryTools(Registry& registry)
              {"limit", S::Integer("Most items to return.", 1, 5000)},
              {"cursor", {{"type", "integer"}, {"minimum", 0}}},
              {"actor", S::Actor("actor, wiring: the actor.")},
+             {"path", {{"type", "string"}}},
              {"includeSchema", {{"type", "boolean"}}},
              {"kind", S::Enum({"staticmesh", "material", "texture", "sound", "class"}, "assets: default staticmesh.")},
              {"query", S::String("assets: text in the asset path.")},

@@ -220,6 +220,7 @@
     <ClInclude Include="McpBridgeModel.h" />
     <ClInclude Include="McpEditor.h" />
     <ClInclude Include="McpGuardModel.h" />
+    <ClInclude Include="McpObjectModel.h" />
     <ClInclude Include="McpOps.h" />
     <ClInclude Include="McpPlanModel.h" />
     <ClInclude Include="McpRecoverModel.h" />

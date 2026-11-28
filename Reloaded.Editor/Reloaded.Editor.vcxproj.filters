@@ -88,6 +88,7 @@
     <ClInclude Include="McpBridgeModel.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpEditor.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpGuardModel.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="McpObjectModel.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpOps.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpPlanModel.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpRecoverModel.h"><Filter>Header Files</Filter></ClInclude>

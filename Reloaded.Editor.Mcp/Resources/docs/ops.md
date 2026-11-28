@@ -34,8 +34,8 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `lighting.budget` {}
 - `scene.trace` {segments: [{from, to}]} → {hits: [{hit, at, normal, actor}]}
 - `ge.list` {} → {elements}
-- `object.inspect` {path}
-- `mapsettings.get` {}
+- `object.inspect` {path} → {actor: {path, class}, values, schema, unavailable, writable, reason | save}: any loaded object that is not an actor or a class (a texture, a material, the map's settings), by its full path, Package.Group.Name (`map_query what:"object"`); writable says whether `object.set` may change it (reason not_map_owned or unsaved_map when not), save how a change is kept
+- `mapsettings.get` {} → the interface package's file as the game reads it ({package, file, saved, settingsInFile, exports, textures}) and the map's SMapSettings as the editor holds them: `<Map>-i.MapSettings`, loaded with LOADMAPPROP as File > Open loads it and found by that path, never by class → {path, class, values, schema, unavailable, settings: true, editable: true, save}; when there are none, {values: null, editable: false, reason (unsaved_map or no_map_settings), message, steps} (`map_query what:"mapsettings"`)
 - `mcp.sidecar.get` {} → {sidecar}
 - `props.copy` {actor}
 - `design.pieces` {} → {pieces, elements}
@@ -173,11 +173,11 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `asset.texture` {file, package, group, name, format, mips, masked, alphaTexture, lodSet}: the map's own package only
 - `asset.mesh` {file (.ase), package, group, name, collision}: the map's own package only
 - `package.save` {package, overwrite}: the map's own package only
-- `object.set` {path, properties}
+- `object.set` {path, properties, before} → {path, before, after, filled, revert, note}: properties of a loaded non-actor object, only in MyLevel or the map's own packages (`<Map>_<name>`, `<Map>-i`, `Amb_<Map>`); a stock package is refused as not_map_owned, any but MyLevel before the map's first save as unsaved_map. before (object.inspect's values, all or only those changed) makes it stale when they changed. Values as object.inspect shows them; a struct given some fields keeps the rest (filled lists them), numbers and true/false become text and plain text is quoted for a text property; a property or field the object lacks is invalid, naming the ones it has. A dry run makes every check and writes nothing. Edit > Undo may not reach an asset's properties: revert is the call that puts them back. The change is in memory: package.save keeps a `<Map>_<name>`, map.save MyLevel and `<Map>-i`
 - `interface.texture` {slot: Menu|Briefing|LoadingATT0|LoadingDEF0, file}
 - `minimap.apply` {floors, framing, style, objectives, spawns, meshes, briefing, briefingFloor}
 - `uas.build` {packages, quality}
-- `mapsettings.set` {changes}
+- `mapsettings.set` {changes, before} → as object.set, on `<Map>-i.MapSettings` (MapName, ExpliMapInBriefSpy, ExpliMapInBriefSentry, LegendMap, LegendMapInBrief, Modes, ModesStrings; mapsettings.get lists them with their schema). Refused, with details.steps (the manual way) and details.wanted (the changes): unsaved_map (the map has no file, or is an autosave or backup), no_map_settings (`<Map>-i` has no MapSettings until a new map is saved, the editor restarted and the map reopened: editor_restart; or the user opens Map Settings once). map.save writes them into `Packages\Textures\<Map>-i.utc`
 - `optimise.release` {packs, destination: map|package, assetPackage, folder, overwrite}: the map must be saved (unsaved_map); folder (default <Game>\Releases\<Map>) a full path only inside <Game>\Releases, the work folder or [Mcp] WriteRoots, else refused as outside_write_roots, so overwrite only replaces files there; assetPackage the map's own <Map>_<name>
 - `conveyor.prepare`
 - `emitterlib.save` {entry, members, map}

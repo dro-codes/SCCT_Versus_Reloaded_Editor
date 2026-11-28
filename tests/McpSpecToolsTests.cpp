@@ -13,6 +13,7 @@
 #include "../Reloaded.Editor.Mcp/McpProtocolModel.h"
 #include "../Reloaded.Editor.Mcp/Tools/Common.h"
 #include "../Reloaded.Editor.Mcp/LevelSpecModel.h"
+#include "../Reloaded.Editor/McpObjectModel.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,20 @@ Json Example(const std::string& name)
     return Json::parse(file);
 }
 Json Level(const char* text){auto s=Json::parse(text);s["format"]="scct.level-spec";s["version"]=1;return s;}
+// mapsettings.get's answer for a map with settings: an SMapSettings as the
+// wiki describes it, whose schema mapsettings.set checks changes against.
+Json MapSettingsFixture()
+{
+    std::ifstream file(kRoot/"tests"/"mcp"/"fixtures"/"mapsettings.get.json");
+    if(!file)throw std::runtime_error("cannot open tests/mcp/fixtures/mapsettings.get.json");
+    return Json::parse(file);
+}
+// A Windows path's file name without its extension, on any platform.
+std::string FileStem(const std::string& path)
+{
+    auto name=path.substr(path.find_last_of("\\/")==std::string::npos?0:path.find_last_of("\\/")+1);
+    return name.substr(0,name.find_last_of('.'));
+}
 
 // An editor good enough for plans: it answers each op the compiler emits with
 // the shape the real op returns, keeps the actors it made and the sidecar.
@@ -44,7 +59,10 @@ struct Editor
     std::vector<Json> plans;std::vector<bool> dry;
     std::set<std::string> live;
     int brushes=0,lifts=0;
+    // Whether <Map>-i holds an SMapSettings (the saved map was reopened);
+    // settings is what mapsettings.get would answer then.
     bool mapSettingsWork=false;
+    Json settings=MapSettingsFixture();
     Editor()
     {
         fake.On("editor.state",[this](const Json&,const CallOptions&){return state;});
@@ -61,7 +79,7 @@ struct Editor
             if(live.count(Workflow::Fold(name.get<std::string>())))actors.push_back({{"path",name},{"class","Engine.Actor"},{"values",{{"Tag","\"Bound\""}}}});
         return {{"actors",actors},{"total",actors.size()}};
     }
-    Json Result(const std::string& op,const Json& args)
+    Json Result(const std::string& op,const Json& args,bool dryRun=false)
     {
         if(op=="design.blockbatch")
         {
@@ -109,20 +127,28 @@ struct Editor
         if(op=="view.screenshot")return {{"png","iVBORw0KGgo="},{"mimeType","image/png"},{"width",1024},{"height",768},{"viewport","top"}};
         if(op=="mapsettings.set")
         {
-            if(!mapSettingsWork)throw Bridge::Error(Bridge::Code::Refused,"mapsettings.set cannot write SMapSettings yet. Do it in the editor: 1. Save. 2. Map Settings.","unsupported");
-            return {{"written",true}};
+            // As McpLifecycle.cpp: the map's own file, its <Map>-i.MapSettings,
+            // then the change against the schema just read; a dry run checks only.
+            const auto file=state.value("mapFile",std::string()),stem=FileStem(file);
+            if(const auto refusal=Objects::SettingsFileRefusal(file,stem))throw Bridge::Error(refusal.code,refusal.message,refusal.reason);
+            if(!mapSettingsWork){const auto none=Objects::SettingsRefusal(stem,Json());throw Bridge::Error(none.code,none.message,none.reason);}
+            const auto path=Objects::SettingsPath(stem);
+            const auto prepared=Objects::Prepare(settings,args.at("changes"),path);
+            if(!dryRun)for(auto it=prepared.changes.begin();it!=prepared.changes.end();++it)settings["values"][it.key()]=it.value();
+            return Objects::Outcome(op,path,prepared,settings.at("values"),dryRun,"map.save");
         }
         if(op=="interface.texture")return {{"slot",args.at("slot")},{"file",args.at("file")},{"size",256}};
         if(op=="minimap.apply")return {{"floors",Json::array({{{"texture","Minimap0"}}})},{"unused",Json::array()}};
         return true;
     }
     // McpOps.cpp's mcp.plan: pre, steps (one Undo step), post; a dry run
-    // runs only the reads and previews the rest.
+    // runs the reads and the checks of the ops whose dry run is their own,
+    // and previews the rest. An optional step that would fail leaves it ok.
     Json Run(const Json& plan,bool dryRun)
     {
         Plan::Check(plan);
         plans.push_back(plan);dry.push_back(dryRun);
-        std::map<std::string,Json> results;Json errors=Json::object(),preview=Json::array();
+        std::map<std::string,Json> results;Json errors=Json::object(),preview=Json::array();bool ok=true;
         for(const char* section:{"pre","steps","post"})
         {
             if(!plan.contains(section))continue;
@@ -144,6 +170,15 @@ struct Editor
                         results[id]=Result("authoring.preview",args);
                         for(const auto& o:args.at("document").at("operations"))preview.push_back({{"step",id},{"section",section},{"change",o.at("op")},{"target",o.value("id",std::string())}});
                     }
+                    else if(Bridge::PreviewsItself(op))
+                    {
+                        try{results[id]=Result(op,args,true);preview.push_back({{"step",id},{"section",section},{"change",op},{"note",results[id].value("note",std::string())}});}
+                        catch(const std::exception& e)
+                        {
+                            errors[id]=e.what();ok=ok && step.value("optional",false);
+                            preview.push_back({{"step",id},{"section",section},{"change",op},{"note","fails as the map is now"},{"error",e.what()}});
+                        }
+                    }
                     else preview.push_back({{"step",id},{"section",section},{"change",op},{"note","runs on apply"}});
                     continue;
                 }
@@ -155,7 +190,12 @@ struct Editor
                 }
             }
         }
-        if(dryRun)return {{"preview",preview},{"plan",plan},{"label",plan.value("label",std::string())},{"dryRun",true},{"ok",true}};
+        if(dryRun)
+        {
+            Json out{{"preview",preview},{"plan",plan},{"label",plan.value("label",std::string())},{"dryRun",true},{"ok",ok}};
+            if(!errors.empty())out["errors"]=errors;
+            return out;
+        }
         Json out{{"steps",Json(results)},{"undo",{{"steps",1}}},{"label",plan.value("label",std::string())}};
         if(!errors.empty())out["errors"]=errors;
         return out;
@@ -343,6 +383,9 @@ void PreviewAndApply()
     Check(Listed(preview.structured.at("created"),"ObjectiveRoom") && Listed(preview.structured.at("created"),"ServerTerminal"),"the preview lists what it would create");
     Check(preview.structured.at("undo").is_null() && h.editor.sidecar.is_null(),"a preview changes nothing");
     Check(preview.structured.at("mapSettings").at("applied")==false,"Map Settings are only tried on apply");
+    // Map Settings check themselves in the dry run: a map with no file has none.
+    Check(preview.structured.at("previewErrors").contains("mapsettings") && preview.structured.at("mapSettings").at("error").get<std::string>().find("no file yet")!=std::string::npos &&
+          preview.structured.at("mapSettings").at("steps").size()==4,"the preview says why Map Settings would not be written");
     Check(h.editor.fake.Count("authoring.schema")==1,"the live schema is read for the classes");
     // Apply.
     auto applied=h.Ok("level_build",{{"spec",spec},{"mode","apply"}});
@@ -359,18 +402,34 @@ void PreviewAndApply()
     Check(HasImage(applied) && applied.structured.contains("screenshot"),"the screenshot comes back as an image");
     Check(applied.structured.at("mapCheck").at("summary").at("warnings")==1,"Map Check rows come back");
     const auto& settings=applied.structured.at("mapSettings");
-    Check(settings.at("applied")==false && settings.at("steps").size()==4 && settings.at("checklist").size()>3,"unsupported Map Settings give the checklist and steps");
+    Check(settings.at("applied")==false && settings.at("steps").size()==4 && settings.at("checklist").size()>3,"refused Map Settings give the checklist and steps");
+    Check(settings.at("error").get<std::string>().find("no file yet")!=std::string::npos,"the editor's reason: the map has no file (unsaved_map)");
     bool name=false;for(const auto& line:settings.at("checklist"))name=name || line=="MapName = VERSUS STARTER";
     Check(name,"the checklist reads as typed: MapName = VERSUS STARTER");
-    Check(WarningHas(applied.structured,"Map Settings were NOT written"),"the summary warns Map Settings were not written");
+    Check(WarningHas(applied.structured,"Map Settings were NOT written: The map has no file yet"),"the summary warns Map Settings were not written, and why");
     Check(NextHas(applied.structured,"map_file") && NextHas(applied.structured,"editor_restart") && NextHas(applied.structured,"map_settings"),"a new map is saved, restarted, then given Map Settings");
-    // Map Settings that the editor can write are reported as written.
+    // Saved, closed and reopened: the editor writes Map Settings and reports them.
+    h.editor.state["mapFile"]="C:\\Games\\SCCT\\Packages\\MapsEd\\VersD.sdc";
     h.editor.mapSettingsWork=true;
     auto again=h.Ok("level_build",{{"spec",spec},{"mode","apply"},{"build","all"},{"save","Packages\\MapsEd\\VersD.sdc"}});
     const auto& rebuilt=h.editor.LastPlan();
     Check(FindStep(rebuilt,"build")->at("op")=="build.all" && FindStep(rebuilt,"save"),"build all and save reach the plan");
     Check(h.editor.fake.Last("mcp.plan")->timeoutMs==3600000,"a full build waits longer");
-    Check(again.structured.at("mapSettings").at("applied")==true,"written Map Settings are reported");
+    size_t at=0,settingsAt=0,saveAt=0;
+    for(const auto& step:rebuilt.at("post")){if(step.at("id")=="mapsettings")settingsAt=at;if(step.at("id")=="save")saveAt=at;++at;}
+    Check(settingsAt<saveAt,"Map Settings are written before the save, which keeps them");
+    const auto& written=again.structured.at("mapSettings");
+    Check(written.at("applied")==true && !written.contains("error"),"written Map Settings are reported");
+    const auto& outcome=written.at("result");
+    Check(outcome.at("path")=="VersD-i.MapSettings" && outcome.at("before").at("MapName")=="\"New Map\"" && outcome.at("after").at("MapName")=="\"VERSUS STARTER\"","before and after");
+    Check(outcome.at("revert").at("op")=="mapsettings.set" && outcome.at("revert").at("args").at("changes").at("MapName")=="\"New Map\"","the call that puts them back");
+    // The compiler's Modes entries name only the fields of their mode; the
+    // editor keeps the rest of each entry (tests/mcp/fixtures/mapsettings.get.json).
+    const auto modes=h.editor.settings.at("values").at("Modes");
+    Check(modes.size()==3 && modes[0].size()==8 && modes[0].at("GameModeId")=="GM_Multi" && modes[1].at("GameModeId")=="GM_DiskHunt","Modes in the schema's shape");
+    Check(h.editor.settings.at("values").at("ModesStrings").size()==3,"ModesStrings index-aligned with Modes");
+    Check(std::find(outcome.at("filled").begin(),outcome.at("filled").end(),Json("Modes[0].Handicap"))!=outcome.at("filled").end(),"the fields filled in are listed");
+    Check(again.structured.at("summary").get<std::string>().find("Map Settings written and saved")!=std::string::npos,"the summary says they were written and saved");
     Check(again.structured.at("created").empty() && again.structured.value("counts",Json::object()).value("kept",0)>30,"an unchanged spec keeps everything");
     Check(!NextHas(again.structured,"editor_restart"),"a saved map is not restarted");
 }
@@ -480,6 +539,8 @@ void MapSettingsTool()
 {
     Harness h;
     h.Ok("level_build",{{"spec",Example("versus-starter")},{"mode","apply"}});
+    // Saved, but not reopened since: <Map>-i has no MapSettings yet.
+    h.editor.state["mapFile"]="C:\\Games\\SCCT\\Packages\\MapsEd\\VersD.sdc";
     auto r=h.Ok("map_settings",{{"mapName","VERSUS STARTER"},{"modes",Json::array({{{"mode","diskhunt"},{"scoreLimit",5}}})},{"level",{{"deathPawnHeight",-500}}},
                                  {"interface",{{"menu","C:/Images/menu.png"}}},{"minimap",true}});
     const auto& plan=h.editor.LastPlan();
@@ -491,10 +552,26 @@ void MapSettingsTool()
     Check(modes.size()==3,"modes merge by mode");
     for(const auto& m:modes)if(m.at("mode")=="diskhunt")Check(m.at("scoreLimit")==5,"the disk hunt mode changed");
     const auto& settings=r.structured.at("mapSettings");
-    Check(settings.at("applied")==false && settings.at("steps").size()==4 && settings.at("error").get<std::string>().find("cannot write")!=std::string::npos,"unsupported Map Settings: not applied, with the steps");
+    Check(settings.at("applied")==false && settings.at("steps").size()==4 && settings.at("error").get<std::string>().find("VersD-i has no MapSettings yet")!=std::string::npos &&
+          settings.at("error").get<std::string>().find("editor_restart")!=std::string::npos,"no settings yet (no_map_settings): not applied, with the restart and the steps");
     Check(settings.at("values").at("MapName")=="\"VERSUS STARTER\"","the values are listed");
     Check(r.structured.at("interface")[0].at("applied")==true && r.structured.at("minimap").at("applied")==true,"the interface and minimap steps are reported");
     Check(WarningHas(r.structured,"Map Settings were NOT written") && WarningHas(r.structured,"not a file on this machine"),"the warnings say what did not happen");
+    // Once the editor has them: a preview checks the change, apply writes it.
+    h.editor.mapSettingsWork=true;
+    auto checked=h.Ok("map_settings",{{"mapName","VERSUS ARENA"},{"mode","preview"}});
+    Check(checked.structured.at("mapSettings").at("applied")==false && !checked.structured.at("mapSettings").contains("error") &&
+          h.editor.settings.at("values").at("MapName")=="\"New Map\"","a preview checks Map Settings and writes nothing");
+    auto applied=h.Ok("map_settings",{{"mapName","VERSUS ARENA"}});
+    Check(applied.structured.at("mapSettings").at("applied")==true && applied.structured.at("mapSettings").at("result").at("before").at("MapName")=="\"New Map\"" &&
+          h.editor.settings.at("values").at("MapName")=="\"VERSUS ARENA\"","map_settings writes them, with what they replaced");
+    Check(applied.structured.at("summary").get<std::string>().find("save the map to keep them")!=std::string::npos,"and says the map save keeps them");
+    // A value the editor's schema does not take is refused with the property.
+    h.editor.settings["schema"]["Modes"]["inner"]["fields"]["GameModeId"]["choices"]=Json::array({"GM_Multi","GM_DiskHunt"});
+    auto refused=h.Ok("map_settings",{{"mapName","VERSUS ARENA 2"}});
+    Check(refused.structured.at("mapSettings").at("applied")==false && refused.structured.at("mapSettings").at("error").get<std::string>().rfind("Modes",0)==0,"a mode the editor does not know is refused by property");
+    h.editor.settings=MapSettingsFixture();
+    h.editor.mapSettingsWork=false;
     // mapName alone is a Map Settings change (and names a new spec too).
     Check(h.registry.FindTool("map_settings")->inputSchema.at("properties").at("mapName").value("description",std::string()).find("Map Settings")!=std::string::npos,"map_settings mapName is the Map Settings name");
     h.Ok("map_settings",{{"mapName","STARTER"}});

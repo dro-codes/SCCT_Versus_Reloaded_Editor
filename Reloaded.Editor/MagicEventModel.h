@@ -15,7 +15,8 @@ namespace Workflow::Magic
         std::string out="(";bool first=true;
         for(auto it=value.begin();it!=value.end();++it)
         {
-            if(!first)out+=",";first=false;
+            if(!first)out+=",";
+            first=false;
             if(value.is_object())out+=it.key()+"=";
             out+=Text(it.value());
         }

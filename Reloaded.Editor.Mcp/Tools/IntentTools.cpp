@@ -553,8 +553,8 @@ namespace
             t.title = "Set Map Settings and Level Properties";
             t.description =
                 "Level Properties, Map Settings, interface textures and the in-game minimap (scct://wiki/level-properties, scct://wiki/map-settings). Map Settings "
-                "exist only once a new map is saved, closed and reopened (map_file save_as, editor_restart); when the bridge cannot write them, the result's "
-                "mapSettings has the checklist and manual steps. Save the map afterwards.\n"
+                "exist only once a new map is saved, closed and reopened (map_file save_as, editor_restart); the result's mapSettings has what was written "
+                "(result.before, result.revert) or why not, with the checklist and manual steps. Save the map afterwards.\n"
                 "- level {song, deathPawnHeight, motionTracking: standard|enhanced, events [{event, sendAtTime}], geActivationMask}\n"
                 "- mapName (capitals), briefSpy, briefMerc, legend, legendInBrief; modes [{mode: story|diskhunt|deathmatch, respawn, timeLimit, spiesLives, "
                 "sentriesLives, scoreLimit, handicap, numDisksMax, strings {explicationSpy, explicationMerc, briefSpy, briefMerc, legendSpy, legendMerc}}] (by mode; "
