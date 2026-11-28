@@ -125,9 +125,15 @@ Interface textures:
 - `map_settings` with `interface` (bridge op `interface.texture`) imports `Menu`/`Briefing` (256, DXT5, alpha) and `LoadingATT0`/`LoadingDEF0` (512, DXT1) into `<Map>-i`.
 - `image_convert` prepares power-of-two images first.
 
+Where the tools find them:
+- The editor holds the settings as `<Map>-i.MapSettings`, an `SMapSettings` in the map's interface package. The tools load that package as File > Open does and find the object by that exact path, never by class (every map's settings share the class).
+- `map_query what:"mapsettings"` reads the values (`includeSchema` adds each property's kind, enum choices and struct fields) beside what `<Map>-i.utc` on disk holds.
+- `map_settings` writes them (bridge op `mapsettings.set`) and reports what they replaced. A `Modes` entry gets the fields its mode needs; the editor keeps the entry's other fields. Edit > Undo may not reach them: the result's `revert` puts them back.
+- They are written in memory: the map save (`map_file action:"save"`) writes them into `<Map>-i.utc`.
+
 Order of operations:
 - Map Settings needs the save → exit → reopen cycle. Run `map_file action:"save_as"`, then `editor_restart`, before `map_settings`.
-- When SMapSettings cannot be written over the bridge, the tool says so and lists the manual steps above.
+- Before that the tool refuses them: `unsaved_map` (the map has no file yet) or `no_map_settings` (`<Map>-i` has no MapSettings until the saved map is reopened, or until the user opens Map Settings once). It says why and lists the manual steps above, and the values stay in the spec for the next try.
 
 Release:
 - `release` checks for `<Map>-i.utc` and reminds you to delete a stray `-i.utx`.

@@ -479,13 +479,27 @@ namespace
         return object;
     }
 }
+Json ObjectFacts(const std::string& path)
+{
+    Engine();
+    const auto object=Find(path);
+    if(!object)return Json();
+    Json lineage=Json::array();std::set<Address> seen;
+    for(Address c=Read<Address>(object+0x24);c && seen.insert(c).second && seen.size()<256;c=Read<Address>(c+0x28))lineage.push_back(NameOf(c));
+    const auto outer=Read<Address>(object+0x18);
+    return {{"path",Path(object)},{"class",Path(Read<Address>(object+0x24))},{"outer",outer?Json(Path(outer)):Json()},{"lineage",std::move(lineage)}};
+}
 Json InspectObject(const std::string& path) { return InspectResolved(McpObject(path)); }
 Json SetObjectProperties(const std::string& path,const Json& properties,const Json& before)
 {
     if(!properties.is_object() || properties.empty())throw std::runtime_error("object.set needs properties: {name: value}.");
     const auto object=McpObject(path);
     const auto snapshot=InspectResolved(object);
-    if(before.is_object() && before!=snapshot.at("values"))throw Mcp::Bridge::Error(Mcp::Bridge::Code::Stale,path+" changed since it was read. Read it again.");
+    // before: the values read, all of them or only those being changed.
+    if(before.is_object())
+        for(auto it=before.begin();it!=before.end();++it)
+            if(!snapshot.at("values").contains(it.key()) || snapshot.at("values").at(it.key())!=it.value())
+                throw Mcp::Bridge::Error(Mcp::Bridge::Code::Stale,path+" changed since it was read ("+it.key()+"). Read it again.");
     for(auto it=properties.begin();it!=properties.end();++it)
     {
         if(!snapshot.at("schema").contains(it.key()))throw std::runtime_error(path+": "+it.key()+" is not an editable property.");

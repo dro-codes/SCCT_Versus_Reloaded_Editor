@@ -107,7 +107,9 @@ Texturing:
 Creating and setting materials:
 - New textures come in with `assets_import`, or map-changes v2 `texture` + `save` ops.
 - Package names must be map-owned (`<Map>_TXT`); stock packages are never written.
-- Setting `bClimbable` or other Echelon flags on a texture is an object edit (bridge `object.set`, via `workflow_request`), followed by saving that map-owned package.
+- Setting `bClimbable` or other Echelon flags on a texture is an object edit: `map_query what:"object"` with the texture's `path` reads its flags, then `workflow_request` with `op:"object.set"` sets them (`args`: the `path`, and `properties:{bClimbable:"True"}`), followed by `package.save` of that package.
+- Only textures in the map's own packages (`<Map>_TXT`, `MyLevel`) can be set; a stock texture is refused (`not_map_owned`), as every map shares it. Import a map-owned texture (`assets_import`) for the surface instead.
+- Edit > Undo may not reach a texture's properties: the `object.set` result's `revert` puts them back.
 
 Constraints:
 - `map_validate` reminds you that a fence GE also needs `bClimbable`.

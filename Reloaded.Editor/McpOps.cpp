@@ -295,10 +295,12 @@ namespace
     }
     // A dry run changes nothing: reads run (so later steps can bind to them),
     // a Map JSON or stages step shows its preview rows, and any other change
-    // is a row saying it runs on apply.
+    // is a row saying it runs on apply. An optional step that would fail is
+    // listed in errors but leaves the plan ok, as it does on apply.
     Json DryRun(const Plan::Parsed& plan,const std::string& label)
     {
         std::map<std::string,Json> results;Json preview=Json::array(),errors=Json::object();
+        bool ok=true;
         const Plan::Step* previous=nullptr;
         for(const auto& entry:Plan::Ordered(plan))
         {
@@ -308,6 +310,7 @@ namespace
             if(previous && McpBridge::DialogBlocked())
             {
                 errors[previous->id]="A dialog the bridge does not know opened during this step, so the dry run stopped there.";
+                ok=false;
                 break;
             }
             previous=&step;
@@ -359,11 +362,12 @@ namespace
                 // Its failure, when it is the plan's only step, is the call's
                 // own answer, with its code and reason.
                 if(Bridge::PreviewsItself(step.op) && Plan::Ordered(plan).size()==1)throw;
-                auto line=row("fails as the map is now");line["error"]=e.what();
+                auto line=row(step.optional?"fails as the map is now; optional, so the plan goes on without it":"fails as the map is now");line["error"]=e.what();
                 preview.push_back(std::move(line));errors[step.id]=e.what();
+                if(!step.optional)ok=false;
             }
         }
-        Json result={{"preview",preview},{"plan",PlanJson(plan)},{"label",label},{"dryRun",true},{"ok",errors.empty()}};
+        Json result={{"preview",preview},{"plan",PlanJson(plan)},{"label",label},{"dryRun",true},{"ok",ok}};
         if(!errors.empty())result["errors"]=errors;
         return result;
     }

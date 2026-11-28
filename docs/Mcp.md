@@ -200,7 +200,11 @@ Undo buffer; otherwise it is refused (`not_newest`) and Redo is kept.
 **Dry runs.** Every tool that changes something takes `dryRun: true` (the spec
 tools also `mode: "preview"`): the editor works out the same change, returns its
 preview rows (the Map JSON preview's **Add**, **Modify**, **Move**, **Delete**,
-**Link**, **Package** and **Surface** rows) and changes nothing.
+**Link**, **Package** and **Surface** rows) and changes nothing. `map.recover`,
+`object.set` and `mapsettings.set` make every check of the real call in their
+dry run and write nothing. A plan step that would fail is listed in the dry
+run's `errors`; an `optional` one leaves the plan `ok`, as it would not stop
+it on apply.
 
 **Dialogs.** While a call runs, a dialog it opens is answered: a known one with
 its known answer, any other with its most cautious button. That button is
@@ -323,7 +327,7 @@ checked in full, with the JSON pointer of any problem.
 
 | Tool | Purpose and main arguments |
 | --- | --- |
-| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges` or `spec`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema`; `assets` takes `kind` and `query`; `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. `stealth`, `reachability` and `performance` are the editor's measurements (`zone`, `box`, `team`, `camera`, `options`, `limit`); see [Analysis](#analysis). Read-only. |
+| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `mapsettings` (Map Settings as the editor holds them, beside `<Map>-i.utc` on disk), `object` (`path`: a loaded object that is not an actor, such as a texture), `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges` or `spec`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema` (so do `level`, `mapsettings` and `object`); `assets` takes `kind` and `query`; `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. `stealth`, `reachability` and `performance` are the editor's measurements (`zone`, `box`, `team`, `camera`, `options`, `limit`); see [Analysis](#analysis). Read-only. |
 | `view_screenshot` | A PNG of a viewport: `viewport` (`perspective` or `top`), `maxEdge` (64-2048, default 1024), `camera {location, rotation}`, `frame` (actors), or `preset`: `overview`, `spawn:spy`, `spawn:merc`, `objective:<name>`. The camera is put back afterwards. |
 | `plan_render` | A top-down plan PNG, north up, of a `spec` or `path` (a `.level.json`, or `scct://examples/<name>`; offline) or of the live map (neither): pieces, brushes, spawns in team colours, objectives, cameras, security, lights, Event links and zones. `maxEdge`, `options` (`storey`, `labels`, `grid`, `legend`, `actorLabels`, `cones`, `title`). |
 
@@ -580,6 +584,34 @@ Arguments of the ops made for the MCP server (the others take the shapes
   [{at, teams}], truncated}`. `renderbudget.scan {zone, camera, top}`:
   `{guidelines, map, zones, zonesOver, hotspots, meshes, view}`. See
   [Analysis](#analysis).
+- `object.inspect {path}`: a loaded object that is not an actor or a class (a
+  texture's flags, a material, the map's settings), by its full path
+  `Package.Group.Name`: `{actor: {path, class}, values, schema, unavailable,
+  writable, reason | save}`. `object.set {path, properties, before}` writes
+  only objects in `MyLevel` or the map's own packages (`<Map>_<name>`,
+  `<Map>-i`, `Amb_<Map>`): a stock package is refused as `not_map_owned`, and
+  any but `MyLevel` before the map's first save as `unsaved_map`. `before`
+  (the values read, all or only those changed) makes it `stale` when they
+  changed. A struct given some of its fields keeps the others (`filled` lists
+  them); numbers and `true`/`false` become the engine's text, plain text for a
+  text property is quoted, and a property or field the object lacks is
+  `invalid`, naming those it has. It returns `{path, before, after, filled,
+  revert, note}`. The change is in memory (`package.save` keeps a
+  `<Map>_<name>`, `map.save` `MyLevel` and `<Map>-i`), and Edit > Undo may not
+  reach an asset's properties: `revert` is the call that puts them back.
+- `mapsettings.get {}`: the interface package's file (`{package, file, saved,
+  settingsInFile, exports, textures}`) and the map's `SMapSettings` as the
+  editor holds them: `<Map>-i.MapSettings`, after `LOADMAPPROP` loads `<Map>-i`
+  as File > Open does, found by that exact path and never by class, as
+  `{path, class, values, schema, unavailable, settings: true, editable:
+  true}`; without them `{values: null, editable: false, reason, message,
+  steps}`. `mapsettings.set {changes, before}` is `object.set` on that object.
+  It is refused, with `details.steps` (the manual way) and `details.wanted`
+  (the changes), as `unsaved_map` when the map has no file (or is an autosave
+  or a kept backup) and `no_map_settings` when `<Map>-i` has no `MapSettings`
+  yet: the editor makes them once a new map is saved, the editor restarted and
+  the map reopened (`editor_restart`), or when the user opens Map Settings
+  once. `map.save` writes them into `Packages\Textures\<Map>-i.utc`.
 - `asset.texture {file, package, group, name, format, mips, masked,
   alphaTexture, lodSet}`, `asset.mesh {file (.ase), package, group, name,
   collision}`, `package.save {package, overwrite}`,
@@ -775,10 +807,10 @@ editor runs:
    - the Map Design records, so the **Map Design** panel can keep editing the
      pieces;
    - the spec itself, stored with the map (the sidecar, `scct://map/spec`).
-3. **After**, each on its own: the geometry build, Map Check, Map Settings and
-   interface textures (when given; they may be unsupported, see
-   [Status](#status-and-known-limitations)), the save and a top-view
-   screenshot.
+3. **After**, each on its own: the geometry build, Map Check, Map Settings
+   (before the save, which writes them into `<Map>-i.utc`; refused until the
+   saved map has been reopened, see [Status](#status-and-known-limitations)),
+   the save, the interface textures and a top-view screenshot.
 
 **Sync.** The map remembers the spec it was built from and which actors and
 brushes each id made. `sync:"incremental"` (the default once a map has a
@@ -1050,10 +1082,19 @@ what follows as the current state, not a promise:
   IDs over the bridge: delete them in GE mode and set IDs with **Set GE ID**.
   `ge.list` knows only the GEs Map Design or the server added. Whether a GE
   added inside a plan is undone with the rest of the plan is not yet confirmed.
-- **Map Settings.** `mapsettings.set` is not supported: `map_settings` and
-  `level_build` report `applied: false` with a checklist of the values and the
-  manual steps (right-click empty viewport space > **Map Settings**).
-  `mapsettings.get` reads what it can from `<Map>-i.utc` on disk. Level
+- **Map Settings.** `map_settings` and `level_build` write them through
+  `mapsettings.set` into `<Map>-i.MapSettings` and report what they replaced
+  (`result.before`, `result.revert`); `map_query what:"mapsettings"` reads
+  them. They exist only once a new map has been saved, the editor restarted
+  and the map reopened (`map_file action:"save_as"`, `editor_restart`), as the
+  wiki says; before that the result says `applied: false` with the reason
+  (`unsaved_map`, `no_map_settings`), a checklist of the values and the manual
+  steps (right-click empty viewport space > **Map Settings**). Not yet
+  confirmed in a real editor: that `LOADMAPPROP` leaves settings already in
+  memory as they are, that the stock save (`SAVEMAPPROP`) writes the object
+  edited at `<Map>-i.MapSettings` rather than a copy the Map Settings window
+  holds, the exact property kinds of `SMapSettings` (the tests use the wiki's
+  field list), and whether Undo reaches them (`revert` does). Level
   Properties and the interface textures go through paths RE+ already uses.
 - **Recovery.** `map_recover` and `map_query what:"recovery"` are tested
   against a stubbed editor and a Recovery.txt in the editor's format; the
@@ -1083,9 +1124,13 @@ what follows as the current state, not a promise:
   `package_name`, or `unsaved_map` before the map's first save). It does not
   save: `map_file` saves `MyLevel` with the map, `package.save` a
   `<Map>_STM`.
-- **Other unsupported ops.** `object.inspect` and `object.set` (non-actor
-  objects) refuse with manual steps. Brush movers are not supported; movers
-  are static meshes.
+- **Objects that are not actors.** `object.inspect` reads any loaded one by
+  its full path; `object.set` writes only those in `MyLevel` and the map's own
+  packages (`not_map_owned` otherwise), such as a fence texture's
+  `bClimbable` in `<Map>_TXT`, then `package.save` keeps it. Edit > Undo may
+  not reach an asset's properties: the result's `revert` puts them back.
+- **Other unsupported ops.** Brush movers are not supported; movers are
+  static meshes.
 - **Engine names not yet confirmed in the editor:** `GM_DiskHunt`,
   `ActionBeforeLock_None` and the shape of `UseRelativeRotation`. When the
   editor's schema differs, `level_build` uses its enum choices.

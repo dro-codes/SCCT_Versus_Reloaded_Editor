@@ -6,6 +6,7 @@
 #include "McpBridgeModel.h"
 #include "McpSafetyModel.h"
 #include "McpRecoverModel.h"
+#include "McpObjectModel.h"
 #include "McpEditor.h"
 #include "WorkflowEditor.h"
 #include "WorkflowTools.h"
@@ -44,7 +45,8 @@
 // of the viewports, run the checks and write the map's packages: what the File
 // and Build menus (Recover Compiled Map among them), Level Snapshot, Map Check, Lighting Budget, Generate Minimap,
 // the Static Mesh Browser's import and the Sound Browser's Build UAS do,
-// without their dialogs, what Map Design keeps of the map, and the Light and
+// without their dialogs, what Map Design keeps of the map, the properties of
+// objects that are not actors (Map Settings among them), and the Light and
 // Shadow Map, Reachability Map and Render Budget as measurements. Every handler
 // runs on the editor's UI thread with the whole request, {"op", ...args}.
 namespace McpOps
@@ -60,17 +62,6 @@ namespace
     [[noreturn]] void Refuse(const std::string& message, const std::string& reason, const Json& details = Json())
     {
         throw Bridge::Error(Bridge::Code::Refused, message, reason, details);
-    }
-    // What the editor cannot do over the bridge yet: the steps the user takes
-    // instead, and what the agent asked for, so it can hand both on.
-    [[noreturn]] void Unsupported(const std::string& message, const Json& steps, const Json& wanted = Json())
-    {
-        Json details{{"steps", steps}};
-        if (!wanted.is_null()) details["wanted"] = wanted;
-        std::string text = message + " Do it in the editor:";
-        int n = 0;
-        for (const auto& step : steps) text += " " + std::to_string(++n) + ". " + step.get<std::string>();
-        Refuse(text, "unsupported", details);
     }
 
     std::string Lower(std::string text)
@@ -1068,15 +1059,118 @@ namespace
         return Editor::OptimiseRelease(options);
     }
 
-    // ------------------------------------------------- what is not reachable --
+    // ------------------------------------------- objects and Map Settings --
 
-    Json MapSettingsSteps()
+    namespace Objects = Mcp::Objects;
+    // An object is named by its full path, Package.Group.Name: the editor
+    // finds it by the whole path, so the first part is its package.
+    std::string ObjectPath(const Json& q, const char* op)
     {
-        return Json::array({
-            "If the map is new, save it (map.save), then exit the editor and open the map again: Map Settings stay unavailable on a new map until then.",
-            "Right-click empty space in a viewport (easiest in Wireframe) and choose Map Settings.",
-            "Set the values: MapName in capitals; | starts a new line; Modes[i] and ModesStrings[i] index-aligned (GameModeId GM_Multi for Story, GM_DiskHunt, GM_DeathMatch); RespawnTime 5-15, SpiesLives and SentriesLives 0-10, TimeLimit 0-20.",
-            "Save the map: the editor writes the settings into Packages\\Textures\\<Map>-i.utc."});
+        if (!q.contains("path") || !q.at("path").is_string() || q.at("path").get<std::string>().empty())
+            Invalid(std::string(op) + " takes path, an object's full name: Package.Group.Name, as assets.search lists it.");
+        return q.at("path").get<std::string>();
+    }
+    void RequireLoaded(const std::string& path)
+    {
+        if (Editor::ObjectFacts(path).is_null())
+            Invalid("No loaded object " + path + ". Name it in full (Package.Group.Name, as assets.search lists it) and load its package first.");
+    }
+    Json Before(const Json& q)
+    {
+        if (!q.contains("before") || q.at("before").is_null()) return Json();
+        if (!q.at("before").is_object()) Invalid("before is the values object.inspect or mapsettings.get returned, all of them or only those being changed.");
+        return q.at("before");
+    }
+
+    Json InspectObject(const Json& q)
+    {
+        const auto path = ObjectPath(q, "object.inspect");
+        RequireLoaded(path);
+        auto result = Editor::InspectObject(path);
+        const auto stem = MapStem();
+        const auto refusal = Objects::ObjectRefusal(path, stem);
+        result["writable"] = !refusal;
+        if (refusal) result["reason"] = refusal.reason.empty() ? refusal.code : refusal.reason;
+        else result["save"] = Objects::SaveHint(Objects::Package(path), stem);
+        return result;
+    }
+    // object.set and mapsettings.set: the change checked against the object
+    // as it is now and against before (the values the caller read), then
+    // written in one step. A dry run stops after the checks.
+    Json SetProperties(const char* op, const std::string& path, const Json& properties, const Json& before, const std::string& save)
+    {
+        const auto snapshot = Editor::InspectObject(path);
+        if (const auto key = Objects::Changed(snapshot.at("values"), before); !key.empty())
+            throw Bridge::Error(Bridge::Code::Stale, path + " changed since it was read (" + key + "). Read it again.");
+        const auto prepared = Objects::Prepare(snapshot, properties, path);
+        if (Current().dryRun) return Objects::Outcome(op, path, prepared, snapshot.at("values"), true, save);
+        const auto fresh = Editor::SetObjectProperties(path, prepared.changes, before);
+        return Objects::Outcome(op, path, prepared, fresh.at("values"), false, save);
+    }
+    Json SetObject(const Json& q)
+    {
+        const auto path = ObjectPath(q, "object.set");
+        const auto stem = MapStem();
+        if (const auto refusal = Objects::ObjectRefusal(path, stem)) throw Bridge::Error(refusal.code, refusal.message, refusal.reason);
+        RequireLoaded(path);
+        return SetProperties("object.set", path, q.contains("properties") ? q.at("properties") : Json(), Before(q), Objects::SaveHint(Objects::Package(path), stem));
+    }
+
+    // The open map's settings, <Map>-i.MapSettings, once LOADMAPPROP has
+    // loaded <Map>-i as File > Open does: from its file only when it is not
+    // in memory, so changes not saved yet stay. Found by that exact path,
+    // never by class; refusal says why there is none to use.
+    struct Settings
+    {
+        std::string stem, path;
+        Safety::Refusal refusal;
+    };
+    Settings OpenSettings()
+    {
+        Settings s;
+        s.stem = MapStem();
+        s.path = Objects::SettingsPath(s.stem);
+        s.refusal = Objects::SettingsFileRefusal(Editor::MapFile(), s.stem);
+        if (s.refusal) return s;
+        Editor::Exec("LOADMAPPROP MAP=\"" + s.stem + "\"");
+        s.refusal = Objects::SettingsRefusal(s.stem, Editor::ObjectFacts(s.path));
+        return s;
+    }
+    // What the interface package's file holds, with the settings as the
+    // editor holds them; without them, why and what the user does instead.
+    Json GetMapSettings(const Json&)
+    {
+        auto result = LevelSnapshot::DescribeInterfacePackage();
+        const auto settings = OpenSettings();
+        result["path"] = settings.stem.empty() ? Json() : Json(settings.path);
+        if (settings.refusal)
+        {
+            result["values"] = nullptr;
+            result["editable"] = false;
+            result["reason"] = settings.refusal.reason;
+            result["message"] = settings.refusal.message;
+            result["steps"] = Objects::SettingsSteps();
+            return result;
+        }
+        const auto snapshot = Editor::InspectObject(settings.path);
+        result["class"] = snapshot.at("actor").at("class");
+        for (const char* key : {"values", "schema", "unavailable"}) result[key] = snapshot.at(key);
+        // In memory now, whether or not the file has them yet.
+        result["settingsInFile"] = result.value("settings", false);
+        result["settings"] = true;
+        result["editable"] = true;
+        result["save"] = Objects::SaveHint(Objects::SettingsPackage(settings.stem), settings.stem);
+        return result;
+    }
+    Json SetMapSettings(const Json& q)
+    {
+        const auto changes = q.contains("changes") ? q.at("changes") : Json();
+        if (!changes.is_object() || changes.empty())
+            Invalid("mapsettings.set takes changes, {property: value}, as mapsettings.get lists them (MapName, Modes, ModesStrings, ...).");
+        const auto settings = OpenSettings();
+        if (settings.refusal)
+            throw Bridge::Error(settings.refusal.code, settings.refusal.message, settings.refusal.reason, {{"steps", Objects::SettingsSteps()}, {"wanted", changes}});
+        return SetProperties("mapsettings.set", settings.path, changes, Before(q), Objects::SaveHint(Objects::SettingsPackage(settings.stem), settings.stem));
     }
 }
 
@@ -1137,33 +1231,12 @@ void RegisterLifecycle()
     Add("authoring.preview", [](const Json& q) -> Json { return Authoring(q, false); });
     Write("optimise.release", Release);
 
-    // Reflection on objects outside the level is not reachable from here:
-    // the editor's property readers only resolve actors in the open level.
-    Read("object.inspect", [](const Json& q) -> Json
-    {
-        Unsupported("object.inspect cannot read objects outside the level yet (" + q.value("path", std::string("no path")) + "); actors are read with actors.query or settings.inspect.",
-                    Json::array({"Find the object in its browser (Texture, Static Mesh or Sound Browser).", "Right-click it and choose Properties to read its values."}));
-    });
-    Read("object.set", [](const Json& q) -> Json
-    {
-        Unsupported("object.set cannot write objects outside the level yet; actors are edited with authoring.apply.",
-                    Json::array({"Find the object in its browser and open its Properties.", "Set the values listed under wanted.",
-                                 "Save its package with package.save (only the map's own packages, never a stock one)."}),
-                    {{"path", q.value("path", std::string())}, {"properties", q.value("properties", Json::object())}});
-    });
-    Read("mapsettings.get", [](const Json&) -> Json
-    {
-        auto result = LevelSnapshot::DescribeInterfacePackage();
-        result["values"] = nullptr;
-        result["editable"] = false;
-        result["unavailable"] = "The SMapSettings values (MapName, briefs, legends, Modes, ModesStrings) cannot be read over the bridge yet; the editor shows them in Map Settings.";
-        result["steps"] = MapSettingsSteps();
-        return result;
-    });
-    Read("mapsettings.set", [](const Json& q) -> Json
-    {
-        Unsupported("mapsettings.set cannot write SMapSettings yet: the map's settings object is not reachable from the bridge, and setting it by class would change every map's.",
-                    MapSettingsSteps(), q.value("changes", Json::object()));
-    });
+    // Objects that are not actors (a texture's flags, the map's settings):
+    // read anywhere, written only in the map's own packages. Their writes
+    // are not Write's: a dry run makes every check and writes nothing.
+    Read("object.inspect", InspectObject);
+    Add("object.set", Wrap("object.set", SetObject, false));
+    Read("mapsettings.get", GetMapSettings);
+    Add("mapsettings.set", Wrap("mapsettings.set", SetMapSettings, false));
 }
 }

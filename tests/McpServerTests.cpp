@@ -278,6 +278,26 @@ void Queries()
     auto none=h.Call("map_query",{{"what","actor"},{"actor","Nothing9"}});
     Check(none.at("isError")==true && Text(none).find("No actor named")!=std::string::npos,"missing actor explained");
 
+    // Map Settings as mapsettings.get answers (tests/mcp/fixtures), and an object by path.
+    Json got;
+    {std::ifstream in("tests/mcp/fixtures/mapsettings.get.json");Check(in.good(),"run from the repository root: tests/mcp/fixtures/mapsettings.get.json");got=Json::parse(in);}
+    h.fake.On("mapsettings.get",got);
+    auto settings=h.Call("map_query",{{"what","mapsettings"}});
+    Check(settings.at("isError")==false && settings.at("structuredContent").at("values").at("Modes")[0].at("GameModeId")=="GM_DiskHunt","Map Settings values");
+    Check(!settings.at("structuredContent").contains("schema") && Text(settings).find("NEWD-i.MapSettings")!=std::string::npos,"schema left out unless asked; the object named");
+    Check(h.Call("map_query",{{"what","mapsettings"},{"includeSchema",true}}).at("structuredContent").at("schema").at("Modes").at("kind")=="ArrayProperty","includeSchema gives the schema");
+    h.fake.Clear("mapsettings.get");
+    h.fake.On("mapsettings.get",Json{{"package","NEWD-i"},{"saved",false},{"settings",false},{"values",nullptr},{"editable",false},{"reason","no_map_settings"},
+                                     {"message","NEWD-i has no MapSettings yet."},{"steps",Json::array({"Save.","Reopen."})}});
+    auto missingSettings=h.Call("map_query",{{"what","mapsettings"}});
+    Check(missingSettings.at("isError")==false && Text(missingSettings).find("No Map Settings to read (no_map_settings): NEWD-i has no MapSettings yet.")!=std::string::npos,"why there are none");
+    h.fake.On("object.inspect",Json{{"actor",{{"path","NEWD_TXT.Walls.Brick"},{"class","Engine.Texture"}}},{"values",{{"bClimbable","False"},{"bMasked","False"}}},
+                                    {"schema",{{"bClimbable",{{"kind","BoolProperty"}}}}},{"writable",true},{"save","package.save {package: \"NEWD_TXT\"}"}});
+    auto object=h.Call("map_query",{{"what","object"},{"path","NEWD_TXT.Walls.Brick"}});
+    Check(object.at("isError")==false && h.fake.Last("object.inspect")->args.at("path")=="NEWD_TXT.Walls.Brick","object.inspect by path");
+    Check(Text(object).find("2 editable properties")!=std::string::npos && Text(object).find("object.set")!=std::string::npos && !object.at("structuredContent").contains("schema"),"what can change it");
+    Check(h.Call("map_query",{{"what","object"}}).at("isError")==true,"object needs path");
+
     h.fake.On("design.scene",Json::array({{{"path","MyLevel.Brush3"},{"class","Engine.Brush"},{"csg",2},{"edges",{{{0,0,0},{256,0,0}},{{256,0,0},{256,128,64}}}}},
                                            {{"path","MyLevel.Light1"},{"class","Engine.Light"},{"position",{10,20,30}}}}));
     auto design=h.Call("map_query",{{"what","design"}});

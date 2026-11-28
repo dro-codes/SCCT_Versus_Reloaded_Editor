@@ -163,7 +163,7 @@ Masks:
 - Assigning GE IDs is not backed: it is the GE-mode / right-click `Set GE ID` action only; do it by hand.
 
 Fences:
-- A fence also needs `bClimbable` on its texture. Set it with an `object.set` on the texture through `workflow_request`, or by hand, then save that (map-owned) package.
+- A fence also needs `bClimbable` on its texture. Set it with `workflow_request` `op:"object.set"` on the texture (`args`: its `path`, and `properties:{bClimbable:"True"}`), then save its package with `package.save`. Only a texture in a map-owned package can be set (a stock one is refused as `not_map_owned`); otherwise set it by hand.
 
 Checking:
 - `map_query what:"ges"` lists GEs where the editor can report them.

@@ -51,7 +51,10 @@ The rule catalogue is not embedded, to keep this recipe short: read `scct://rule
      - 3 points for `pipe` and `ladder`: bottom, top, then the side the player climbs from.
    - The tool orders pipe and ladder points low end first and runs the editor's `GE ADD`.
    - Run it with `dryRun:true` first.
-   - For a fence, `bClimbable` goes on its texture, in a map-owned package. The tools cannot set texture properties yet (`workflow_request` with `op:"object.set"` and `args:{path, properties}` returns the manual steps), so ask the user to do it.
+   - For a fence, `bClimbable` goes on its texture, in a map-owned package (`<Map>_TXT` or `MyLevel`).
+     - Read the texture with `map_query` with `what:"object"` and its `path`; `writable` says whether it can be changed.
+     - Call `workflow_request` with `op:"object.set"`, and as `args` the texture's `path` and `properties:{bClimbable:"True"}`, with `dryRun:true` first, then `package.save` for its package. Keep the result's `revert`: Undo may not reach it.
+     - A stock texture is refused (`not_map_owned`): texture the fence with a map-owned one instead, or ask the user.
 4. **Dynamic GEs.**
    - If geometry changes during play, call `geometric_events` with `geTriggers:[{id, toggle, geMask}]` (`SGETrigger`).
    - Set the starting `GEActivationMask` with `map_settings` and `level:{geActivationMask}`.

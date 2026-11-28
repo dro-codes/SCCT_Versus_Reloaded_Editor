@@ -357,8 +357,12 @@ namespace Workflow::Editor
     // settings, a material), by path: InspectActor's snapshot shape
     // ({actor: identity, level, generation, values, schema, unavailable}), and
     // its editable properties set in one Undo step, refused as stale when
-    // before (the values read) no longer matches. Returns the fresh snapshot.
-    // Which packages may be changed is the caller's rule.
+    // before (the values read, all or some) no longer matches. Returns the
+    // fresh snapshot. Which packages may be changed is the caller's rule.
+    // ObjectFacts: the object at exactly that full path, any kind, as
+    // {path, class, outer (its outer's path, null for a package), lineage
+    // (its class's names, most derived first)}, or null when none is loaded.
+    Json ObjectFacts(const std::string& path);
     Json InspectObject(const std::string& path);
     Json SetObjectProperties(const std::string& path, const Json& properties, const Json& before = Json());
     Json CreateSecurityActor(const std::string& type,const Pose& pose,const Json& properties);
