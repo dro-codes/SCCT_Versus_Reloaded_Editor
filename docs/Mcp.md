@@ -323,7 +323,7 @@ checked in full, with the JSON pointer of any problem.
 
 | Tool | Purpose and main arguments |
 | --- | --- |
-| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges` or `spec`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema`; `assets` takes `kind` and `query`; `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. Read-only. |
+| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges` or `spec`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema`; `assets` takes `kind` and `query`, which matches the path or, for French asset names, their English (`"metal door"` finds `Porte_Metal01`; each result carries its `gloss`); `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. Read-only. |
 | `view_screenshot` | A PNG of a viewport: `viewport` (`perspective` or `top`), `maxEdge` (64-2048, default 1024), `camera {location, rotation}`, `frame` (actors), or `preset`: `overview`, `spawn:spy`, `spawn:merc`, `objective:<name>`. The camera is put back afterwards. |
 | `plan_render` | A top-down plan PNG, north up, of a `spec` or `path` (a `.level.json`, or `scct://examples/<name>`; offline) or of the live map (neither): pieces, brushes, spawns in team colours, objectives, cameras, security, lights, Event links and zones. `maxEdge`, `options` (`storey`, `labels`, `grid`, `legend`, `actorLabels`, `cones`, `title`). |
 
@@ -369,7 +369,7 @@ are listed as standing and do not. Each description lists the fields;
 
 | Tool | Purpose and main arguments |
 | --- | --- |
-| `actors_edit` | Direct edits in one Undo step: `edits` of `{action, actor, ...}` with `action` `set` (`properties` in Map JSON form), `move` (`delta`), `turn` (`rotation`), `drop`, `copy` (`offsets`), `delete` (needs `allowDeletes: true`), `copy_properties` (`from`, `only`) or `rename_tag` (`tag`, renaming the Events that use it too). |
+| `actors_edit` | Direct edits in one Undo step: `edits` of `{action, actor, ...}` with `action` `set` (`properties` in Map JSON form), `move` (`delta`), `turn` (`rotation`), `scale` (`scale`: a number for DrawScale, `[x, y, z]` for DrawScale3D), `drop` (`surface` 0 down, 1 up, 2 ahead, 3-6 +X, -X, +Y, -Y; `align`), `copy` (`offsets`), `delete` (needs `allowDeletes: true`), `replace_mesh` (`to`, and `from`: the actor's StaticMesh swapped through the editor's Replace, or with `from` and no `actor` every placed copy of a mesh), `copy_properties` (`from`, `only`) or `rename_tag` (`tag`, renaming the Events that use it too). |
 | `map_changes_apply` | A `scct.map-changes` `document` as written by hand ([MapAuthoring.md](MapAuthoring.md)), with `baseDirectory` for relative texture paths. Its `texture` and `save` operations write only the map's own packages, `<Map>_<name>` (or a texture into `MyLevel`): another package is refused as `refused` / `not_map_owned` (or `package_name`, `interface_package`), and any before the map's first save as `unsaved_map`. A `load` alone is allowed. |
 | `workflow_request` | One bridge op by name: `op` and `args`. `scct://docs/ops` lists every op with its policy and arguments; see [Bridge ops](#bridge-ops). |
 | `editor_exec` | One console `command`. Off unless `AllowRawExec=1` (else `refused` / `raw_exec_off`). Even then it is refused (see [Limits and safety](#limits-and-safety) for the whole list) for commands that quit, crash or relaunch the editor, run a file of commands, replace, save, load, import or export the map, packages or files, undo blindly or reach the sound driver (`denied_command`); a `FILE=` outside the work folder and `WriteRoots` (`outside_write_roots`); a `PACKAGE=` other than the map's own (`not_map_owned`); and more than one command (`invalid`). The description lists the editor's deny list. Console commands skip the stale checks and may not be undoable. |
@@ -379,7 +379,7 @@ are listed as standing and do not. Each description lists the fields;
 | Tool | Purpose and main arguments |
 | --- | --- |
 | `import_to_spec` | Turns a file into a level spec: `source` (a full path, or `"live"` for the open map), `format` (default `auto`), `options` for the importer, `plan`, `maxEdge`. Returns the spec (also saved in the work folder), a report of warnings and assumptions, the compiler's diagnostics and a plan image. Read-only. See [Importers](#importers). |
-| `assets_import` | Imports textures and static meshes into the map's own packages and saves them: `items` (1-64) of `{kind: texture|staticmesh, file, package, group, name, ...}`, `save`, `overwrite`. OBJ files are converted to ASE first. The map must be saved under its name first. Not undoable. |
+| `assets_import` | Imports textures and static meshes into the map's own packages and saves them: `items` (1-64) of `{kind: texture|staticmesh, file, package, group, name, ...}`, `save`, `overwrite`. An OBJ goes through RE+'s **File > Import OBJ Mesh** (`objimport.preview`, then `objimport.import`): `collision` (`parts`, the default, `groups`, `box`, `polygons`, `none` or `file`), `split` past 5,512 triangles, the `.mtl`'s textures, `scale` and `up`; `method: "ase"` converts it to ASE here instead (`collision` `auto`, `hulls` or `triangles`, as for an `.ase`). The map must be saved under its name first. Not undoable. |
 | `media_extract_frames` | Still frames from a video as PNGs, attached as images: `video`, `mode` (`interval`, `count` or `scene`), `intervalS`, `count`, `start`, `end`, `threshold`, `maxEdge`, `sheet` (a contact sheet), `attach`, `outDir`, `backend`. |
 | `media_read_image` | Opens an image for the agent to look at, with `crop`, `maxEdge`, `enlarge`, a labelled measurement `grid` (`spacingPx`, or `cellUu` with `uuPerPx`, `origin`), its `palette` and occupancy. |
 | `image_convert` | Makes a texture-ready image: power-of-two `size`, or an interface `slot` (Menu, Briefing, LoadingATT0, LoadingDEF0); `fit`, `format` (tga, bmp, png), `alpha`, `background`, `out`, `overwrite`. |
@@ -506,7 +506,7 @@ enforces whatever the client asks:
 | --- | --- |
 | Read | `editor.state`, `log.tail`, `approval.status`, `blob.read`, `blob.free`, `actors`, `actors.query`, `map`, `map.file`, `settings.inspect`, `authoring.mapid`, `authoring.schema`, `authoring.export`, `authoring.preview`, `assets.search`, `view.screenshot`, `view.capture`, `view.restore`, `mapcheck.run`, `lighting.budget`, `scene.trace`, `ge.list`, `object.inspect`, `mapsettings.get`, `mcp.sidecar.get`, `props.copy`, `design.pieces`, `design.scene`, `design.grid`, `design.view`, `design.bspowners`, `design.builds`, `design.spawns`, `design.clearances`, `placement.selection`, `security.actors`, `light.list`, `objective.actors`, `stage.actors`, `stage.read`, `stage.preview`, `optimise.report`, `magic.classes`, `magic.assets`, `magic.inspect`, `magic.json.export`, `camera.snapshot`, `brush.visibility`, `usages`, `connections`, `surface.brushes`, `mesh.bounds`, `brush.snap.bounds`, `vertex.selection`, `stairs.state`, `tag.preview`, `assembly.capture`, `emitterlib.list`, `emitterlib.packs`, `emitterlib.cache`, `emitterlib.problems`, `emitterlib.categories`, `emitterlib.selected`, `emitterlib.capture`, `skins.settings`, `objectiveplayers.state`, `conveyor.state`, `mover.selected`, `mover.state`, `mover.outline`, `mover.candidates`, `prefab.counts`, `prefab.instances`, `prefab.selectinstance`, `prefab.selectall`, `objimport.preview` |
 | Undoable | `mcp.plan`, `undo.call`, `undo.steps`, `redo.steps`, `authoring.apply`, `select`, `design.block`, `design.blockbatch`, `design.align`, `design.layer`, `design.polyflags`, `design.repairflags`, `design.sendtolast`, `design.flags`, `design.group`, `design.translate`, `design.lift`, `design.tempstart`, `design.register`, `design.unregister`, `mcp.sidecar.set`, `placement.drop`, `placement.move`, `placement.turn`, `placement.copy`, `props.paste`, `start.create`, `alarm.locks`, `security.create`, `security.sensor`, `security.link`, `security.outputs`, `security.unlink`, `security.delete`, `security.move`, `stage.apply`, `objectiveplayers.set`, `objectiveplayers.playlevel`, `objectiveplayers.targets`, `conveyor.add`, `conveyor.sync`, `camera.order`, `camera.add`, `magic.component`, `magic.key`, `magic.json.import`, `magic.edit`, `magic.create`, `magic.link`, `objective.add`, `replace`, `tag.rename`, `assembly.place`, `emitterlib.place`, `brush.visibility.set`, `builder.fit`, `builder.fit.brush`, `vertex.portal`, `vertex.snap`, `brush.snap`, `stairs.smooth`, `stairs.remove`, `settings.edit`, `ge.add`, `surface.texture`, `ge.delete`, `mover.path`, `mover.settings`, `mover.wire`, `prefab.place`, `prefab.update`, `prefab.break` |
-| File | `map.new`, `map.open`, `map.save`, `map.recover`, `asset.texture`, `asset.mesh`, `package.save`, `object.set`, `interface.texture`, `minimap.apply`, `uas.build`, `mapsettings.set`, `optimise.release`, `conveyor.prepare`, `emitterlib.save`, `emitterlib.delete`, `emitterlib.update`, `objimport.import`, `prefab.save` |
+| File | `map.new`, `map.open`, `map.save`, `map.recover`, `asset.texture`, `asset.mesh`, `package.save`, `object.set`, `interface.texture`, `minimap.apply`, `uas.build`, `mapsettings.set`, `optimise.release`, `conveyor.prepare`, `emitterlib.save`, `emitterlib.delete`, `emitterlib.update`, `objimport.import`, `prefab.save`, `mesh.export` |
 | Build | `design.build`, `build.all` |
 | Process | `editor.quit`, `play.level` (needs `AllowPlay=1`) |
 | Raw | `exec` (needs `AllowRawExec=1`; use `editor_exec`) |
@@ -577,6 +577,35 @@ Arguments of the ops made for the MCP server (the others take the shapes
   `uas.build {packages, quality}`, `optimise.release {packs, destination,
   assetPackage, folder, overwrite}` (the folder only inside `<Game>\Releases`,
   the work folder or `WriteRoots`).
+- `objimport.preview` / `objimport.import {file, package, group, name, scale,
+  up, collision, split, partTriangles, place, at, rotation, drawScale}`: RE+'s
+  **File > Import OBJ Mesh** (`scale` is Unreal units per OBJ unit,
+  `drawScale` the placed actors'). The import makes one static mesh per part
+  (a mesh past 5,512 own or hull triangles is split), loads a `<Map>_STM`
+  that has a file first, takes a loaded material whose full path is a
+  `usemtl` name, and with `at` (or `place`: the viewport's last click) places
+  every part there, turned by `rotation` and scaled by `drawScale`, in one
+  Undo step. Both report `hulls`, the parts, `collisionMode` and `warnings`.
+- `mesh.export {mesh | selection | map, space, out, textures, overwrite}`:
+  OBJ, MTL and PNG textures of one static mesh at its own origin (local
+  space), of the selection (world space, or with `space: "local"` each
+  selected mesh once at its own origin) or of the built map, as **File >
+  Export > Map to OBJ** writes them: metres, Z up, Unreal (X, Y, Z) written
+  (X, -Y, Z) x 0.01, materials named by their full path. Into `out` (a full
+  path) or `<work folder>\meshes\<time>`, and only inside the work folder or
+  `WriteRoots` (`refused` / `outside_write_roots`); a file it would replace is
+  refused (`exists`) unless `overwrite`. Returns the files, `vertices`,
+  `faces`, `triangles`, `bounds` (Unreal units), `fileBounds` (the file's
+  frame), `materials` and `reimport {scale: 100, up: "z"}`, the
+  `objimport.import` arguments that bring it back at its size.
+- `mesh.bounds {actors}`: the world box of the selected static meshes, or of
+  the static mesh actors named, then with each one's own box.
+- `assets.search {kind, query, limit}`: loaded assets whose path holds the
+  query, or whose path and English gloss (RE+'s English for French asset
+  names) hold every word of it; each result with its `gloss`.
+- `replace {usages, source, replacement}`: the rows `usages {asset}` returned,
+  pointed at the replacement in one Undo step, refused if they changed since
+  (`actors_edit` `replace_mesh` builds it).
 - `undo.call {call}`, `undo.steps {count}`, `redo.steps {count}`,
   `log.tail {since}`, `approval.status {ticket}`, `exec {command}`.
 - `mcp.plan {label, pre, steps, post, dryRun}`: steps are `{id, op, args,
@@ -955,8 +984,8 @@ What the server and the editor never do, whatever the agent asks:
   work folder or `WriteRoots`, compared after `..` and links are resolved
   (else `refused` / `outside_write_roots`), so its `overwrite` only ever
   replaces files there; the Optimise Map Assets window still takes any folder.
-  The media and import tools write only in the work folder and `WriteRoots`,
-  and run only the ffmpeg you configured.
+  The media and import tools, and `mesh.export`, write only in the work
+  folder and `WriteRoots`, and run only the ffmpeg you configured.
 - **Run console commands.** `editor_exec` is off unless `AllowRawExec=1`. Even
   then the editor refuses a command that starts with any of these, read word
   by word as its console reads them (any case, blanks skipped, a word ending
@@ -1013,19 +1042,26 @@ what follows as the current state, not a promise:
 - **Video.** Media Foundation reading has not run on Windows yet; ffmpeg is the
   fallback (`[Mcp] Ffmpeg` or `PATH`). Windows N editions without Media
   Foundation need ffmpeg.
-- **Meshes.** `asset.mesh` imports ASE files with `STATICMESH IMPORT`; the
-  ASE that OBJ files are converted to has not been tried in the editor's
-  importer yet, and collision can only be checked, not set. Mesh packages are
-  saved as `Packages\StaticMeshes\<Map>_STM.usx`. RE+'s own **File > Import
-  OBJ Mesh** is the other way for an OBJ, and the one to use for collision:
-  `workflow_request` with `objimport.preview` (what it would make), then
-  `objimport.import` into `MyLevel` or `<Map>_STM`, builds convex hulls and
-  splits a mesh past the game's 5,512 collision triangles into parts. Over
-  MCP it imports, with the `.mtl`'s textures, only into `MyLevel` or the
-  map's own `<Map>_<name>` package (else `refused` / `not_map_owned`,
-  `package_name`, or `unsaved_map` before the map's first save). It does not
-  save: `map_file` saves `MyLevel` with the map, `package.save` a
-  `<Map>_STM`.
+- **Meshes.** `assets_import` sends an OBJ through RE+'s own **File > Import
+  OBJ Mesh** (`objimport.preview`, then `objimport.import`), which builds
+  convex hulls, splits a mesh past the game's 5,512 collision triangles into
+  parts and imports the `.mtl`'s textures; over MCP it imports only into
+  `MyLevel` or the map's own `<Map>_<name>` package (else `refused` /
+  `not_map_owned`, `package_name`, or `unsaved_map` before the map's first
+  save) and does not save by itself: `map_file` saves `MyLevel` with the map,
+  `package.save` (which `assets_import` runs) a `<Map>_STM`. Its `at`,
+  `rotation` and `drawScale` placement, the `mesh.export` op (local space and
+  the material names), `mesh.bounds` by actor and `actors_edit`
+  `replace_mesh` and `scale` are tested against a stubbed editor and the
+  export and import models only, not yet in a real editor. `asset.mesh` (and
+  `assets_import` `method: "ase"`) imports ASE files with `STATICMESH IMPORT`;
+  the ASE that OBJ files are converted to has not been tried in the editor's
+  importer yet, and its collision can only be checked, not set. Mesh packages
+  are saved as `Packages\StaticMeshes\<Map>_STM.usx`. A mesh's own
+  properties (materials, collision flags) wait for `object.set`. The round
+  trip an agent follows (export a mesh, edit it, import it under a new name,
+  swap the placed copies) is in `scct://docs/tool-reference`, under Static
+  meshes.
 - **Other unsupported ops.** `object.inspect` and `object.set` (non-actor
   objects) refuse with manual steps. Brush movers are not supported; movers
   are static meshes.

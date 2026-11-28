@@ -24,23 +24,78 @@ namespace
         }
         return out;
     }
+    // A number as Map JSON text: at most six decimals, no trailing zeros.
+    std::string Decimal(double v)
+    {
+        if (!std::isfinite(v) || std::abs(v) < 5e-7) v = 0;
+        auto text = std::to_string(v);
+        while (text.size() > 1 && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+        return text;
+    }
+    // scale: one number is DrawScale, [x, y, z] DrawScale3D (positive, at most 1000).
+    Json ScaleProperties(const Json& value, const std::string& path)
+    {
+        const std::string what = "scale for " + path + " is one positive number (DrawScale) or [x, y, z] (DrawScale3D), at most 1000.";
+        auto check = [&](const Json& v)
+        {
+            if (!v.is_number() || !std::isfinite(v.get<double>()) || v.get<double>() <= 0 || v.get<double>() > 1000) throw std::runtime_error(what);
+            return Decimal(v.get<double>());
+        };
+        if (value.is_number()) return {{"DrawScale", check(value)}};
+        if (!value.is_array() || value.size() != 3) throw std::runtime_error(what);
+        return {{"DrawScale3D", {{"X", check(value[0])}, {"Y", check(value[1])}, {"Z", check(value[2])}}}};
+    }
+    // A static mesh named as a path or StaticMesh'Path'.
+    std::string MeshArg(const Json& value, const std::string& what)
+    {
+        const auto path = value.is_string() ? Safety::MeshPath(value.get<std::string>()) : std::string();
+        if (path.empty()) throw std::runtime_error(what + " is a static mesh's full path, such as \"AquaD_STM.Crate\" or \"StaticMesh'Pkg.Group.Name'\".");
+        return path;
+    }
+    // replace_mesh: the replace op's usage rows (from the usages op) of the
+    // actors whose StaticMesh is `from`: those named (lowercased path ->
+    // path), or every placed copy when none are. Each named actor must be
+    // among them.
+    Json MeshUsages(ToolContext& c, const std::string& from, const std::map<std::string, std::string>& actors)
+    {
+        const auto all = Call(c, "usages", {{"asset", from}});
+        Json rows = Json::array();
+        std::set<std::string> found;
+        for (const auto& row : all.is_array() ? all : Json::array())
+        {
+            if (!row.is_object() || !row.contains("actor") || !row.at("actor").is_object() || row.value("surface", -1) >= 0) continue;
+            if (Lower(row.value("property", std::string())) != "staticmesh" || !row.value("replaceable", false)) continue;
+            const auto path = Lower(row.at("actor").value("path", std::string()));
+            if (!actors.empty() && !actors.count(path)) continue;
+            rows.push_back(row);
+            found.insert(path);
+        }
+        for (const auto& [key, path] : actors)
+            if (!found.count(key)) throw std::runtime_error(path + " does not draw " + from + " (its StaticMesh), so replace_mesh cannot swap it. map_query what:\"actor\" shows its mesh.");
+        if (rows.empty()) throw std::runtime_error("No placed actor draws " + from + " as its StaticMesh: nothing to replace.");
+        return rows;
+    }
 
     // ----------------------------------------------------------- actors_edit
-    // Each edit becomes part of one mcp.plan: set and delete as one version 3
-    // map-changes document (whose deletes run first), then moves, turns,
-    // property pastes, Tag renames, drops and, last, copies (which paste
-    // actors, so nothing may delete after them).
+    // Each edit becomes part of one mcp.plan: set, scale and delete as one
+    // version 3 map-changes document (whose deletes run first), then moves,
+    // turns, mesh replacements, property pastes, Tag renames, drops and,
+    // last, copies (which paste actors, so nothing may delete after them).
     ToolResult ActorsEdit(const Json& a, ToolContext& c)
     {
         const auto edits = a.value("edits", Json::array());
         if (!edits.is_array() || edits.empty()) return Fail("edits is a list of {action, actor, ...}.");
         const bool dry = DryRun(a), allowDeletes = Bool(a, "allowDeletes");
         const auto label = Label(a, "actors_edit");
-        // Every actor named, resolved in one query.
+        // Every actor named, resolved in one query. replace_mesh with from
+        // and no actor swaps every placed copy.
+        auto everyCopy = [](const Json& e) { return e.is_object() && e.value("action", std::string()) == "replace_mesh" && !e.contains("actor") && e.contains("from"); };
         Json named = Json::array();
         for (const auto& e : edits)
         {
-            if (!e.is_object() || !e.contains("actor")) throw std::runtime_error("Every edit needs actor (a path, an object name or {path, class}).");
+            if (everyCopy(e)) continue;
+            if (!e.is_object() || !e.contains("actor")) throw std::runtime_error("Every edit needs actor (a path, an object name or {path, class}); replace_mesh takes from instead for every copy of a mesh.");
             named.push_back(e.at("actor"));
             if (e.value("action", std::string()) == "copy_properties")
             {
@@ -48,25 +103,47 @@ namespace
                 named.push_back(e.at("from"));
             }
         }
-        const auto identities = Resolve(c, named);
+        const auto identities = named.empty() ? Json::array() : Resolve(c, named);
         size_t at = 0;
         std::map<std::string, Json> updates;          // path -> {identity, properties}
         std::vector<std::string> updateOrder;
         std::vector<Json> deletes, moves, turns, renames, pastes, drops, copies;
+        // replace_mesh: (from, to) -> the actors named (none: every copy); and the actors whose mesh is read first.
+        std::map<std::pair<std::string, std::string>, std::pair<std::map<std::string, std::string>, bool>> swaps;
+        std::vector<std::pair<std::string, std::string>> unread; // path, to
         Json changed = Json::array(), warnings = Json::array();
         std::set<std::string> deleted;
+        auto addUpdate = [&](const Json& identity, const Json& properties)
+        {
+            const auto path = PathOf(identity);
+            auto& entry = updates[Lower(path)];
+            if (entry.is_null()) { entry = {{"actor", identity}, {"properties", Json::object()}}; updateOrder.push_back(Lower(path)); }
+            for (auto it = properties.begin(); it != properties.end(); ++it) entry["properties"][it.key()] = it.value();
+        };
         for (const auto& e : edits)
         {
             const auto action = e.value("action", std::string());
+            if (everyCopy(e))
+            {
+                if (!e.contains("to")) throw std::runtime_error("replace_mesh needs to: the static mesh to draw instead.");
+                swaps[{MeshArg(e.at("from"), "replace_mesh from"), MeshArg(e.at("to"), "replace_mesh to")}].second = true;
+                continue;
+            }
             const auto identity = identities.at(at++);
             const auto path = PathOf(identity);
             if (action == "set")
             {
                 const auto properties = e.value("properties", Json::object());
                 if (!properties.is_object() || properties.empty()) throw std::runtime_error("set needs properties: {\"Property\": \"value\"} for " + path + ".");
-                auto& update = updates[Lower(path)];
-                if (update.is_null()) { update = {{"actor", identity}, {"properties", Json::object()}}; updateOrder.push_back(Lower(path)); }
-                for (auto it = properties.begin(); it != properties.end(); ++it) update["properties"][it.key()] = it.value();
+                addUpdate(identity, properties);
+            }
+            else if (action == "scale") addUpdate(identity, ScaleProperties(e.value("scale", Json()), path));
+            else if (action == "replace_mesh")
+            {
+                if (!e.contains("to")) throw std::runtime_error("replace_mesh needs to: the static mesh " + path + " draws instead.");
+                const auto to = MeshArg(e.at("to"), "replace_mesh to");
+                if (e.contains("from")) swaps[{MeshArg(e.at("from"), "replace_mesh from"), to}].first.emplace(Lower(path), path);
+                else unread.emplace_back(path, to);
             }
             else if (action == "delete")
             {
@@ -100,11 +177,29 @@ namespace
                 if (list.empty()) throw std::runtime_error("copy needs offsets: [[dx, dy, dz], ...], one per copy of " + path + ".");
                 copies.push_back({{"members", Json::array({identity})}, {"copies", list}});
             }
-            else throw std::runtime_error("action is set, move, turn, copy, drop, delete, copy_properties or rename_tag (got \"" + action + "\").");
+            else throw std::runtime_error("action is set, move, turn, scale, copy, drop, delete, replace_mesh, copy_properties or rename_tag (got \"" + action + "\").");
             if (action != "copy") changed.push_back(path);
         }
         for (const auto& key : updateOrder)
             if (deleted.count(key)) throw std::runtime_error("An actor cannot be both deleted and updated in one call: " + PathOf(updates[key].at("actor")) + ".");
+        // The mesh each replace_mesh without from replaces: what the actor draws now.
+        if (!unread.empty())
+        {
+            Json paths = Json::array();
+            for (const auto& [path, to] : unread) paths.push_back(path);
+            const auto found = Call(c, "actors.query", {{"names", paths}, {"fields", Json::array({"StaticMesh"})}, {"limit", 5000}}).value("actors", Json::array());
+            for (const auto& [path, to] : unread)
+            {
+                std::string from;
+                for (const auto& actor : found)
+                    if (Lower(actor.value("path", std::string())) == Lower(path) && actor.contains("values") && actor.at("values").contains("StaticMesh"))
+                        from = actor.at("values").at("StaticMesh").is_string() ? Safety::MeshPath(actor.at("values").at("StaticMesh").get<std::string>()) : std::string();
+                if (from.empty()) throw std::runtime_error(path + " draws no static mesh that can be read, so replace_mesh has nothing to replace; give from, the mesh it draws.");
+                swaps[{from, to}].first.emplace(Lower(path), path);
+            }
+        }
+        for (const auto& swap : swaps)
+            if (Lower(swap.first.first) == Lower(swap.first.second)) throw std::runtime_error("replace_mesh from and to are both " + swap.first.first + ".");
 
         Json plan{{"steps", Json::array()}};
         int n = 0;
@@ -128,6 +223,16 @@ namespace
         }
         if (!moves.empty()) add("placement.move", {{"moves", moves}, {"label", label}});
         if (!turns.empty()) add("placement.turn", {{"changes", turns}, {"label", label}});
+        // The editor's replace (Find Asset Usages' Replace) on the usage rows
+        // read now; it refuses if they changed before it runs. The old mesh
+        // stays in its package.
+        for (const auto& [meshes, who] : swaps)
+        {
+            const auto rows = MeshUsages(c, meshes.first, who.second ? std::map<std::string, std::string>() : who.first);
+            if (who.second)
+                for (const auto& row : rows) changed.push_back(row.at("actor").value("path", std::string()));
+            add("replace", {{"usages", rows}, {"source", meshes.first}, {"replacement", meshes.second}});
+        }
         for (const auto& paste : pastes)
         {
             auto copied = Call(c, "props.copy", {{"actor", paste.at("from")}});
@@ -281,30 +386,32 @@ void RegisterEscapeTools(Registry& registry)
         t.title = "Edit actors";
         t.description =
             "Direct edits to existing actors, all in one Undo step. Each edit is {action, actor (path such as MyLevel.Light12, object name, or {path, class})}:\n"
-            "- set {properties: {Prop: value}}: values in Map JSON form (every leaf a string; strings JSON-quoted, such as \"\\\"Door\\\"\"; enums bare; "
-            "bools \"True\"/\"False\"; structs complete, such as Location {\"X\":\"0\",\"Y\":\"0\",\"Z\":\"48\"}; references Class'MyLevel.Name'). The current values "
-            "are read first and the edit is refused if the actor changes before it applies.\n"
-            "- move {delta:[x,y,z]}, turn {rotation:[pitch,yaw,roll]} (absolute, Unreal units, 65536 per turn), drop {surface (0: the first hit), align} (onto "
-            "what is below), copy {offsets:[[dx,dy,dz]...], yaw?, pivot?} (one copy per offset; yaw in Unreal units about pivot).\n"
-            "- delete (needs allowDeletes: true; references to it are left dangling, see map_query wiring).\n"
+            "- set {properties: {Prop: value}}: Map JSON values, every leaf a string (scct://docs/tool-reference#actors_edit); refused if the actor "
+            "changed since it was read.\n"
+            "- move {delta:[x,y,z]}, turn {rotation:[pitch,yaw,roll]} (absolute, 65536 per turn), scale {scale: n (DrawScale) or [x,y,z] (DrawScale3D)}, "
+            "drop {surface: 0 down (default), 1 up, 2 ahead, 3-6 +X -X +Y -Y; align}, copy {offsets:[[dx,dy,dz]...], yaw?, pivot?} (a copy per offset).\n"
+            "- replace_mesh {to, from?}: its StaticMesh becomes to; from without actor: every placed copy of from.\n"
+            "- delete (needs allowDeletes: true; references to it dangle: map_query wiring).\n"
             "- copy_properties {from, only?:[names]}: paste another actor's editable properties.\n"
             "- rename_tag {tag}: renames the Tag (letters, digits, underscore; unique) and every Event or event group that named it.\n"
-            "Follow the wiki's values (scct://wiki/*); for new gameplay prefer the intent tools or level_build, which apply the wiki defaults.";
+            "New gameplay: prefer the intent tools or level_build (wiki defaults, scct://wiki/*).";
         // The description says what each action's fields mean.
-        Json edit = S::Object({{"action", {{"type", "string"}, {"enum", {"set", "move", "turn", "copy", "drop", "delete", "copy_properties", "rename_tag"}}}},
+        Json edit = S::Object({{"action", {{"type", "string"}, {"enum", {"set", "move", "turn", "scale", "copy", "drop", "delete", "replace_mesh", "copy_properties", "rename_tag"}}}},
                                {"actor", S::Actor({})},
                                {"properties", {{"type", "object"}}},
                                {"delta", S::Vector3({})},
                                {"rotation", S::Vector3({})},
+                               {"scale", {{"type", {"number", "array"}}, {"items", {{"type", "number"}}}}},
                                {"offsets", {{"type", "array"}, {"items", S::Vector3({})}, {"maxItems", 1000}}},
                                {"yaw", {{"type", "integer"}, {"minimum", -65536}, {"maximum", 65536}}},
                                {"pivot", S::Vector3({})},
                                {"from", S::Actor({})},
+                               {"to", {{"type", "string"}}},
                                {"only", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-                               {"surface", {{"type", "integer"}, {"minimum", 0}, {"maximum", 64}}},
+                               {"surface", {{"type", "integer"}, {"minimum", 0}, {"maximum", 6}}},
                                {"align", {{"type", "boolean"}}},
                                {"tag", {{"type", "string"}}}},
-                              {"action", "actor"});
+                              {"action"});
         t.inputSchema = S::Mutating(S::Input({{"edits", S::Array(edit, "The edits, applied together.", 1000)},
                                               {"allowDeletes", S::Boolean("Required for any delete. Default false.")}},
                                              {"edits"}));

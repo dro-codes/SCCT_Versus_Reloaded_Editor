@@ -39,6 +39,8 @@
 #include "ObjImportModel.h"
 #include "ObjImportWindow.h"
 #include "StaticMeshBrowserFavorites.h"
+#include "AssetNameGloss.h"
+#include "AssetNameGlossModel.h"
 #include "MapOutlinerModel.h"
 #include "UnsavedChangesModel.h"
 #include "LightmapFix.h"
@@ -1025,15 +1027,17 @@ Pose BuilderPose()
     auto actors=LiveActors(); if(actors.size()<2) throw std::runtime_error("No builder brush is available.");
     return {Position(actors[1]),{}};
 }
-Json SelectedMeshBounds()
+namespace
 {
-    Vector minimum{},maximum{};size_t count=0;
-    for(auto actor:LiveActors())
+    // A static mesh actor's box in the world: its mesh's local box through
+    // PrePivot, DrawScale * DrawScale3D and the actor's pose. named is the
+    // actor's path for errors, or empty for the selection's.
+    std::array<Vector,2> MeshActorBox(Address actor,const std::string& named)
     {
-        if(!(Read<unsigned>(actor+0x2f4)&0x40))continue;
         auto property=Property(actor,"StaticMesh");
         auto mesh=property?Read<Address>(actor+Read<int>(property+0x3c)):0;
-        if(!mesh || !IsA(mesh,"StaticMesh"))throw std::runtime_error("Select only static meshes with valid mesh assets.");
+        if(!mesh || !IsA(mesh,"StaticMesh"))
+            throw std::runtime_error(named.empty()?"Select only static meshes with valid mesh assets.":named+" draws no static mesh asset.");
         // UPrimitive's local FBox, also returned by GetRenderBoundingBox(nullptr)
         // at 0x110c2b60. SCCT stores six floats (no IsValid byte).
         auto box=Read<std::array<float,6>>(mesh+0x28);
@@ -1043,8 +1047,9 @@ Json SelectedMeshBounds()
         for(int axis=0;axis<3;++axis)
             if(!std::isfinite(box[axis]) || !std::isfinite(box[axis+3]) || box[axis]>box[axis+3]
                 || !std::isfinite(scale) || !std::isfinite(scale3[axis]) || !std::isfinite(pivot[axis]))
-                throw std::runtime_error("The selected mesh has invalid bounds or scale.");
+                throw std::runtime_error(named.empty()?"The selected mesh has invalid bounds or scale.":named+" has invalid bounds or scale.");
         Pose pose{Position(actor),RotationOf(actor)};
+        Vector minimum{},maximum{};
         for(int corner=0;corner<8;++corner)
         {
             Vector local{};
@@ -1052,15 +1057,50 @@ Json SelectedMeshBounds()
             auto world=TransformPoint(local,pose);
             for(int axis=0;axis<3;++axis)
             {
-                if(!std::isfinite(world[axis]) || std::abs(world[axis])>10000000)throw std::runtime_error("The selected mesh bounds are out of range.");
-                if(!count && !corner)minimum[axis]=maximum[axis]=world[axis];
+                if(!std::isfinite(world[axis]) || std::abs(world[axis])>10000000)
+                    throw std::runtime_error(named.empty()?"The selected mesh bounds are out of range.":named+"'s bounds are out of range.");
+                if(!corner)minimum[axis]=maximum[axis]=world[axis];
                 else {minimum[axis]=std::min(minimum[axis],world[axis]);maximum[axis]=std::max(maximum[axis],world[axis]);}
             }
         }
+        return {minimum,maximum};
+    }
+    void GrowBox(Vector& minimum,Vector& maximum,const std::array<Vector,2>& box,bool first)
+    {
+        for(int axis=0;axis<3;++axis)
+        {
+            minimum[axis]=first?box[0][axis]:std::min(minimum[axis],box[0][axis]);
+            maximum[axis]=first?box[1][axis]:std::max(maximum[axis],box[1][axis]);
+        }
+    }
+}
+Json SelectedMeshBounds()
+{
+    Vector minimum{},maximum{};size_t count=0;
+    for(auto actor:LiveActors())
+    {
+        if(!(Read<unsigned>(actor+0x2f4)&0x40))continue;
+        GrowBox(minimum,maximum,MeshActorBox(actor,{}),!count);
         ++count;
     }
     if(!count)throw std::runtime_error("Select a static mesh first.");
     return {{"min",minimum},{"max",maximum},{"count",count}};
+}
+Json MeshBounds(const Json& identities)
+{
+    if(!identities.is_array() || identities.empty() || identities.size()>5000)throw std::runtime_error("mesh.bounds takes actors: 1 to 5000 {path, class} identities, or none for the selection.");
+    Vector minimum{},maximum{};size_t count=0;Json each=Json::array();
+    for(const auto& identity:identities)
+    {
+        const auto path=identity.is_object()?identity.value("path",std::string()):std::string();
+        const auto actor=identity.is_object()?ResolveIdentity(identity):0;
+        if(!actor)throw std::runtime_error("No such actor in the map: "+(path.empty()?identity.dump():path)+". Read the actors again (actors.query).");
+        const auto box=MeshActorBox(actor,path);
+        GrowBox(minimum,maximum,box,!count);
+        each.push_back({{"actor",Identity(actor)},{"min",box[0]},{"max",box[1]}});
+        ++count;
+    }
+    return {{"min",minimum},{"max",maximum},{"count",count},{"actors",each}};
 }
 Json SelectedBrushVertices()
 {

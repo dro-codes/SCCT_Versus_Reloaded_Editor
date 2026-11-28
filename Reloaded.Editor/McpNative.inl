@@ -237,8 +237,10 @@ Json AuthoringClasses(const Json& names)
     }
     return result;
 }
-// assets.search: loaded objects of a kind whose path holds the query, sorted
-// by path; total counts them all, assets the first limit.
+// assets.search: loaded objects of a kind whose path holds the query, or
+// (as the browsers' search boxes match) every word of it in the path or its
+// English gloss (AssetNameGloss: "metal door" finds Porte_Metal01), sorted by
+// path; total counts them all, assets the first limit, each with its gloss.
 Json SearchAssets(const std::string& kind,const std::string& query,size_t limit)
 {
     Engine();
@@ -247,7 +249,7 @@ Json SearchAssets(const std::string& kind,const std::string& query,size_t limit)
     if(found==kinds.end())throw std::runtime_error("Search for sound, material, staticmesh, texture or class assets.");
     if(limit<1 || limit>5000)throw std::runtime_error("limit is 1 to 5000 assets.");
     const auto wanted=Fold(query);const bool classes=found->first=="class";
-    std::map<Address,bool> types;std::vector<std::pair<std::string,Address>> matches;
+    std::map<Address,bool> types;std::vector<std::pair<std::string,Address>> matches;size_t english=0;
     for(auto at:Array(0x11697B70))
     {
         const auto object=Read<Address>(at);if(!object)continue;
@@ -256,7 +258,12 @@ Json SearchAssets(const std::string& kind,const std::string& query,size_t limit)
         if(known==types.end())known=types.emplace(type,IsA(object,found->second)).first;
         if(!known->second)continue;
         auto path=Path(object);
-        if(!wanted.empty() && Fold(path).find(wanted)==std::string::npos)continue;
+        if(!wanted.empty() && Fold(path).find(wanted)==std::string::npos)
+        {
+            const auto gloss=classes?std::string():AssetNameGloss::PathGloss(path);
+            if(gloss.empty() || !AssetNames::MatchesGloss(path,gloss,query))continue;
+            ++english;
+        }
         matches.emplace_back(std::move(path),object);
         if(matches.size()>200000)throw std::runtime_error("Too many matching assets. Search with a longer query.");
     }
@@ -267,10 +274,13 @@ Json SearchAssets(const std::string& kind,const std::string& query,size_t limit)
         const auto object=matches[i].second;
         Json entry={{"path",matches[i].first},{"kind",found->first},{"class",Path(Read<Address>(object+0x24))}};
         if(classes)entry["abstract"]=(Read<unsigned>(object+0x8c)&1)!=0;
+        else if(const auto gloss=AssetNameGloss::PathGloss(matches[i].first);!gloss.empty())entry["gloss"]=gloss;
         if(found->first=="staticmesh")entry["bounds"]=Read<std::array<float,6>>(object+0x28);
         assets.push_back(std::move(entry));
     }
-    return {{"assets",assets},{"total",matches.size()}};
+    Json result={{"assets",assets},{"total",matches.size()}};
+    if(english)result["english"]=english;
+    return result;
 }
 namespace
 {

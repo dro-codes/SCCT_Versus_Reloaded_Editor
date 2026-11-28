@@ -167,6 +167,16 @@ metal
         Check(Matches(d, "D\xE9p\xF4t", "depot"), "accents ignored");
         Check(MatchesGloss("Mur_02", "wall 02", "wall"), "precomputed gloss");
 
+        // MCP assets.search glosses a whole path (AssetNameGloss::PathGloss) and matches a query
+        // against the path or its English, as the browsers match a name.
+        Same(Gloss(d, "Aqua_Caisses.Bois.Porte_Metal01"), "Aqua crates wood door metal 01", "a path, package and group too");
+        Same(Gloss(d, "Generic.Props.Metal_Plate"), "", "an English path has no gloss");
+        Check(Matches(d, "Aqua_Caisses.Bois.Porte_Metal01", "metal door"), "English words find a French mesh by its name");
+        Check(Matches(d, "Aqua_Caisses.Bois.Porte_Metal01", "wood crates"), "words of its package's and group's English");
+        Check(Matches(d, "Aqua_Caisses.Bois.Porte_Metal01", "caisses.bois"), "the path itself, as before");
+        Check(!Matches(d, "Aqua_Caisses.Bois.Porte_Metal01", "wall door"), "every word must be somewhere");
+        Check(MatchesGloss("Aqua.Mur_02", Gloss(d, "Aqua.Mur_02"), "aqua wall"), "the path's and the gloss's words together");
+
         // A later text wins; "word =" removes.
         Dictionary user = d;
         user.Load("[nouns]\nporte = gate\nmur =\n[english]\nbox\n");

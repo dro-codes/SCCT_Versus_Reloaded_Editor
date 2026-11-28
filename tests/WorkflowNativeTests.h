@@ -2760,6 +2760,8 @@ void RunWorkflowTests(HMODULE editorDll, const char* destination, bool restart=f
             *reinterpret_cast<void**>(field("StaticMesh"))=meshObject;vector("Location",-200,300,400);vector("PrePivot",0,0,0);vector("DrawScale3D",1,1,1);*reinterpret_cast<float*>(field("DrawScale"))=1;memset(field("Rotation"),0,12);
             call({{"op","select"},{"actors",J::array({mesh,second})}});auto combined=call({{"op","mesh.bounds"}});
             require(combined["count"]==2,"builder fit includes both selected meshes");
+            auto named=call({{"op","mesh.bounds"},{"actors",J::array({mesh,second})}});
+            require(named["min"]==combined["min"] && named["max"]==combined["max"] && named["count"]==2 && named["actors"].size()==2,"mesh.bounds by identity matches the selection's box");
             const double offset[3]={-200,300,400};
             for(int axis=0;axis<3;++axis){lo[axis]=(std::min)(lo[axis],local["min"][axis].get<double>()+offset[axis]);hi[axis]=(std::max)(hi[axis],local["max"][axis].get<double>()+offset[axis]);require(std::abs(combined["min"][axis].get<double>()-lo[axis])<0.01 && std::abs(combined["max"][axis].get<double>()-hi[axis])<0.01,"multiple mesh bounds form their union");}
             uintptr_t selectedMaterial=0;

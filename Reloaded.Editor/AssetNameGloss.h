@@ -25,6 +25,11 @@ std::string LabelFor(const char* name);
 // A search box's test: the query against the name or (with the option on)
 // its English. Every space-separated word of the query must match.
 bool MatchesQuery(const char* name, const char* query);
+// The English for a whole asset path, word by word ("Meubles.Chaise01" ->
+// "furniture chair 01"), whatever the option, which only decides what the
+// browsers show; "" when no word is French. MCP assets.search matches a query
+// against it as the browsers do and returns it.
+std::string PathGloss(const std::string& path);
 
 // Draws each row's English after its text in a ListBox, ListView, TreeView
 // or ComboBox (its drop-down list and its face), without changing the items:

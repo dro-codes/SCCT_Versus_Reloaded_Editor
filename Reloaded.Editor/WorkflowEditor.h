@@ -41,6 +41,9 @@ namespace Workflow::Editor
     Json SelectedSurfaceBrushes();
     Json BspSurfaceOwners();
     Json SelectedMeshBounds();
+    // The same box for static mesh actors named by identity ({path, class}),
+    // with each actor's own box in actors[{actor, min, max}].
+    Json MeshBounds(const Json& identities);
     void FitBuilderBrushToMeshes();
     void FitBuilderBrushToBrushes();
     // Moves the builder brush to the viewport's last right-click point (grid
@@ -223,10 +226,12 @@ namespace Workflow::Editor
     size_t SyncConveyorBelts();
     // Import OBJ (ObjImportModel.h, ObjImportNative.inl). spec: file, package (MyLevel is
     // the open map), group, name, scale, up ("y"/"z"), collision (none, box, polygons,
-    // groups, parts, file), split, partTriangles, place. Preview reads the files and says
-    // what the import would make (triangles, hulls, parts, each material's source) without
-    // changing anything; Import makes the meshes and, with place, puts them where the
-    // viewport was last clicked in one Undo step.
+    // groups, parts, file), split, partTriangles, place, at ([x, y, z], instead of the last
+    // click; at alone also places), rotation ([pitch, yaw, roll]) and drawScale (one number or
+    // three). Preview reads the files and says what the import would make (triangles, hulls,
+    // parts, collision mode, each material's source; a usemtl name that is a loaded
+    // material's full path is that material) without changing anything; Import makes the
+    // meshes and, with place, puts them there in one Undo step.
     Json ObjImportPreview(const Json& spec);
     Json ImportObjMesh(const Json& spec);
     // Character Skins (CharacterSkinsModel.h): the map's Character Skins actor.
@@ -291,6 +296,16 @@ namespace Workflow::Editor
     // returns what it wrote: obj, mtl, polygons, actors, meshes, faces,
     // vertices, objects, materials, textures, texturesFailed, seconds.
     Json ExportMapObj(const Json& options);
+    // MCP mesh.export, the same files with materials named by their full
+    // path. Options: folder (UTF-8, full), mesh (a static mesh's path, at its
+    // own origin) or selection (bool; neither: the map), local (the
+    // selection's meshes each at its own origin), textures, centimetres,
+    // overwrite (else a file it would replace is refused as exists). Returns
+    // obj, mtl, textures (paths), texturesFailed, space, objects, vertices,
+    // faces, triangles, polygons, actors, meshes, bounds {min, max} (Unreal
+    // units), fileBounds (the file's frame), metresPerUnit, materials [{name,
+    // material, texture}], seconds and mesh.
+    Json ExportMeshObj(const Json& options);
     // Selects exactly the live actors with these paths, one pass over the
     // level; focus frames them in the viewports. Returns how many were found.
     size_t SelectActorPaths(const std::vector<std::string>& paths, bool focus);

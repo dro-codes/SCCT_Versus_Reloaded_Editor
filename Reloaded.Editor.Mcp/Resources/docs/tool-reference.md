@@ -197,3 +197,51 @@ Takes a finished map to a shareable release by the wiki's rules (`scct://wiki/ma
 - **`action: interface`** imports `images` (menu, briefing, loadingAtt, loadingDef: full paths; PNG, JPEG and BMP are fitted to the slot, TGA and DDS must already be its size) into `<Map>-i`; give Menu the SCCT fade mask (map-settings).
 
 The map must be saved under its release name first (`map_file save_as`). Stock packages are never written: every package this tool writes is the map's own. Files are not undoable.
+
+## actors_edit
+
+Direct edits to live actors, run as one plan and so one Undo step. Each edit names its `actor` by path (`MyLevel.StaticMeshActor12`), object name or `{path, class}`; all are resolved in one query, and a name that matches no actor or several is refused.
+
+- `set {properties}`: Map JSON values (`scct://docs/map-authoring`), every leaf a string: strings JSON-quoted (`"\"Door\""`), enums bare (`DT_StaticMesh`), bools `"True"` / `"False"`, numbers as text, structs complete (Location `{"X":"0","Y":"0","Z":"48"}`), references `Class'Package.Name'` (`StaticMesh'AquaD_STM.Crate'`). The actor's current values are read first and the update is refused as `stale` if they change before it applies. Several `set`s of one actor merge.
+- `scale {scale}`: one number is `DrawScale`, `[x, y, z]` is `DrawScale3D` (each positive, at most 1000), written through the same update as `set` (a `set` and a `scale` of one actor merge). A static mesh is drawn at its local box × DrawScale × DrawScale3D; `workflow_request mesh.bounds {actors}` reads where it ends up.
+- `move {delta}`, `turn {rotation}` (absolute pitch, yaw, roll; 65536 a turn), `copy {offsets, yaw, pivot}` (one copy per offset; yaw about pivot).
+- `drop {surface, align}`: moves the actor until it touches what lies that way, as Drop to Floor does: `surface` 0 down (the default), 1 up, 2 ahead (the way the actor faces), 3 +X, 4 -X, 5 +Y, 6 -Y; `align` turns it to the surface.
+- `replace_mesh {to, from}`: the editor's own replace (`replace`, as Find Asset Usages' Replace runs it) on the actor's `StaticMesh`. `to` is the mesh to draw instead (`Package.Group.Name` or `StaticMesh'...'`, loaded); `from` is the mesh it draws now, read from the actor when left out. With `from` and no `actor`, every placed copy of `from` is swapped: every actor whose `StaticMesh` it is (StaticMeshActors, movers, gameplay objects), never a `Skins` entry or a BSP surface. The usage rows are read first and the replace is refused if they change before it runs. Nothing is deleted: `from` stays in its package, and Undo puts it back.
+- `delete` (needs `allowDeletes: true`): references to it are left dangling (`map_query what:"wiring"` shows them).
+- `copy_properties {from, only}`: pastes another actor's editable properties (`only`: just those names).
+- `rename_tag {tag}`: renames the Tag (letters, digits, underscore; unique) and every Event and event group that named it.
+
+The plan runs the Map JSON document first (deletes, then the `set` and `scale` updates), then moves, turns, mesh replacements, property pastes, Tag renames, drops and copies.
+
+## assets_import
+
+Imports into the open map's own packages, `<Map>_TXT` for textures and `<Map>_STM` for meshes (or any `<Map>_<name>`, one kind per package), then saves each package that received an asset (`save`, default true; `overwrite` replaces an existing package file after backing it up). The map must be saved under its name first. An asset is never replaced: an existing path is refused.
+
+- **texture**: `.tga`, `.bmp`, `.pcx` or `.dds` with power-of-two sides import as they are; PNG, JPEG, GIF and TIFF become TGA in the work folder first. `format` DXT1, DXT3, DXT5 (the default with `alpha`) or RGBA8; `mips`; `alpha`; `masked`; `lodSet`.
+- **staticmesh from `.obj`**, `method: "objimport"` (the default): RE+'s **File > Import OBJ Mesh**. The tool runs `objimport.preview` first and stops there when the import cannot work (more than 5,512 triangles or hull triangles with `split: false`) or a part's name is taken; then `objimport.import`. The editor reads the OBJ, its `.mtl` and the images it names where they are; nothing is copied or converted.
+  - `scale`: Unreal units per OBJ unit (1; 100 for a file in metres). `up`: `y` (the default, Blender's usual export) or `z`. A `mesh.export` file comes back with `scale: 100, up: "z"`.
+  - `collision`: `parts` (the default: a convex hull per connected part), `groups` (a hull per OBJ object or group), `box`, `polygons` (every triangle collides, which the wiki calls worse for performance), `none`, or `file` (the OBJ's own `UCX_` objects; parts when it has none).
+  - `split` (default true): a mesh past 5,512 own or hull triangles, which would crash the game, is cut into parts `<name>`, `<name>_2`, ..., each a static mesh; when a collision tree reaches the editor's 32,767-node cap the import is made again with smaller parts.
+  - Materials, slot by slot: a `usemtl` name that is a loaded material's full path (as `mesh.export` names them) is that material; else a loaded material of that name; else the `.mtl`'s `map_Kd` image, imported as a texture into the same package; else the default texture.
+  - `created[].mesh` is the first part and `meshes` every part; `collision` is `{mode, hulls, parts}`; the import's warnings come back as warnings; `result` is the editor's report (each part's collision as built, bounds and materials).
+- **staticmesh, `method: "ase"`, or an `.ase` file**: an OBJ is converted here into one ASE object (faces triangulated, UVs and `usemtl` materials kept, `map_Kd` as each material's bitmap) and imported with the editor's `STATICMESH IMPORT` (`asset.mesh`). `collision`: `auto` (the file's `MCDCX_` hulls, else every triangle collides, with a warning), `hulls` (refused without them) or `triangles`.
+
+A `dryRun` checks every item and returns each OBJ's preview (parts, hulls, collision, materials, warnings) without importing or writing anything.
+
+## Static meshes
+
+**Finding them.** `map_query what:"assets" kind:"staticmesh" query:"..."` searches the loaded meshes by path, and by the English RE+ gives French asset names: every word of the query must be in the path or its English, so `"metal door"` finds `Porte_Metal01`. Each result has its `gloss` (the path's English, when it has French words) and `bounds`, the mesh's local box in Unreal units. Only loaded packages are searched; a placed copy's mesh is its `StaticMesh` in `map_query what:"actor"`.
+
+**Changing one outside the editor** (the round trip):
+1. Export it: `workflow_request {op: "mesh.export", args: {mesh: "Pkg.Group.Name"}}` writes `<Name>.obj`, `<Name>.mtl` and `textures/*.png` in local space (the mesh at its own origin, none of a placed copy's scale or turn) into `<work folder>\meshes\<time>`, or `out` (a full path inside the work folder or `[Mcp] WriteRoots`). The file is in metres, Z up: Unreal (X, Y, Z) is written (X, -Y, Z) × 0.01, as Blender reads it (Forward Y, Up Z). Materials are named by their full path. The result has the files, `vertices`, `faces`, `triangles`, `bounds` (Unreal units) and `fileBounds` (the file's frame), `materials` and `reimport {scale: 100, up: "z"}`.
+2. Edit the OBJ in a modelling tool and save it as OBJ in the same units and axes, keeping the material names to keep the materials.
+3. Import it under a new name: `assets_import {items: [{kind: "staticmesh", file: ".../<Name>.obj", name: "<Name>_v2", scale: 100, up: "z"}]}` (into `<Map>_STM`, saved), or `workflow_request objimport.import {file, package: "<Map>_STM", name, scale: 100, up: "z"}` and then `package.save`. An existing name is refused: the editor never replaces a mesh, as every actor drawing it would change with no Undo.
+4. Check its size: the import's `parts[].bounds` (or `map_query what:"assets"`'s `bounds`) against the export's `bounds`.
+5. Swap the placed copies: `actors_edit {edits: [{action: "replace_mesh", from: "Pkg.Group.Name", to: "<Map>_STM.<Name>_v2"}]}` swaps every copy in one Undo step (with `actor`, just that one); `workflow_request mesh.bounds {actors: [...]}` reads their boxes afterwards.
+6. Save the map (`map_file save`): it now uses `<Map>_STM`, which ships with it. The old mesh stays in its package; a stock package is never written.
+
+**Exporting what is placed.** `mesh.export {selection: true}` writes the selected static mesh actors and BSP surfaces in world space, as **File > Export > Map to OBJ** with Selection only; `{selection: true, space: "local"}` the selected actors' meshes, each once at its own origin; `{map: true}` the whole built map. An export refuses to replace a file unless `overwrite`.
+
+**Placing an import directly.** `objimport.import` with `at: [x, y, z]` (or `place: true` for the viewport's last click) places each part as a StaticMeshActor there, turned by `rotation` ([pitch, yaw, roll]) and scaled by `drawScale` (one number or three), in one Undo step; its `scale` stays the OBJ's units.
+
+**A mesh's own properties** (its `Materials`, each a material and an `EnableCollision` flag, and the collision settings `object.inspect` lists): for a mesh in the map's own package (`<Map>_STM`, or one imported into MyLevel), read them with `workflow_request object.inspect {path: "<Map>_STM.Crate"}` and change them with `object.set {path, properties, before}`, where `before` is the `values` object.inspect returned (a mesh that changed since is refused as stale) and `properties` are in the form object.inspect gives them; then `package.save {package: "<Map>_STM"}` keeps the change (a MyLevel mesh is saved with the map). Until the editor answers `object.set` over the bridge, both ops refuse with the steps to take in the Static Mesh Browser's Properties instead. A stock mesh is never changed: import a copy (steps 1-3) and change that.

@@ -240,7 +240,9 @@ namespace
             Json q{{"kind", kind}, {"limit", limit}};
             if (Has(a, "query")) q["query"] = String(a, "query");
             const auto r = Call(c, "assets.search", q);
+            const auto english = r.is_object() ? r.value("english", 0) : 0;
             return Ok(r, Count(r.value("assets", Json::array()).size(), "loaded " + kind + " asset") + (Has(a, "query") ? " matching \"" + String(a, "query") + "\"" : std::string()) +
+                             (english ? " (" + std::to_string(english) + " by the English gloss of a French name, in gloss)" : std::string()) +
                              ". Only loaded packages are searched; load more with a map-changes load operation.");
         }
         if (what == "wiring")
@@ -592,7 +594,7 @@ void RegisterQueryTools(Registry& registry)
             "values; paged by limit (default 200) and cursor (the previous result's next).\n"
             "- actor: one actor (path, name or {path, class}) with every editable value and its links (includeSchema: its property schema); these values are the "
             "before that actors_edit and map-changes updates must match.\n"
-            "- level (Level Properties), schema (property schemas, enum choices, writability of classes), assets (loaded assets of kind matching query), wiring "
+            "- level (Level Properties), schema (property schemas, enum choices, writability of classes), assets (loaded assets of kind; query matches the path or its English), wiring "
             "(Tag/Event links, with the unresolved ones), spawns, missions, security, cameras, lights, stages (story sectors), design (blockout brushes with "
             "bounds), ges, spec (the level spec last applied).\n"
             "- recovery: map_recover's Recovery Report for the open map or file (a recovered map or its Recovery.txt; offline): categories with what to do, "
@@ -612,7 +614,7 @@ void RegisterQueryTools(Registry& registry)
              {"actor", S::Actor("actor, wiring: the actor.")},
              {"includeSchema", {{"type", "boolean"}}},
              {"kind", S::Enum({"staticmesh", "material", "texture", "sound", "class"}, "assets: default staticmesh.")},
-             {"query", S::String("assets: text in the asset path.")},
+             {"query", S::String("assets: text in the path, or English words.")},
              {"file", S::String("recovery: the map or Recovery.txt.")},
              {"category", {{"anyOf", Json::array({{{"type", "string"}}, {{"type", "array"}, {"items", {{"type", "string"}}}}})}}},
              {"offset", {{"type", "integer"}, {"minimum", 0}}}},

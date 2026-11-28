@@ -179,6 +179,11 @@ bool AssetNameGloss::MatchesQuery(const char* name, const char* query)
     return AssetNames::MatchesGloss(name, GlossFor(name), query);
 }
 
+std::string AssetNameGloss::PathGloss(const std::string& path)
+{
+    return AN_GlossCached(path.c_str());
+}
+
 // ---- Lists ----------------------------------------------------------------
 
 namespace

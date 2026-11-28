@@ -451,6 +451,58 @@ inline void WriteMtl(std::ostream& file, const Scene& scene, const std::string& 
 }
 
 // ---------------------------------------------------------------------------
+// Extent
+
+// The box a scene fills in Unreal units, as WriteObj places it: the corners of
+// the BSP polygons and of every instance's triangles. A mesh exported on its
+// own (MCP mesh.export) is an instance with the default Placement, so its box
+// is the mesh's own. empty when nothing is drawn.
+struct Extent
+{
+    V3 min{0, 0, 0}, max{0, 0, 0};
+    bool empty = true;
+};
+inline void Grow(Extent& e, const V3& p)
+{
+    for (int k = 0; k < 3; ++k)
+    {
+        e.min[k] = e.empty ? p[k] : std::min(e.min[k], p[k]);
+        e.max[k] = e.empty ? p[k] : std::max(e.max[k], p[k]);
+    }
+    e.empty = false;
+}
+inline Extent SceneExtent(const Scene& scene)
+{
+    Extent e;
+    for (const auto& poly : scene.polygons)
+        for (int p : poly.points)
+            if (p >= 0 && p < static_cast<int>(scene.points.size())) Grow(e, scene.points[p]);
+    for (const auto& instance : scene.instances)
+    {
+        if (instance.mesh < 0 || instance.mesh >= static_cast<int>(scene.meshes.size())) continue;
+        const auto& mesh = scene.meshes[instance.mesh];
+        const auto axes = RotationAxes(instance.placement.rotation[0], instance.placement.rotation[1], instance.placement.rotation[2]);
+        std::vector<bool> used(mesh.positions.size(), false);
+        for (const auto& t : mesh.triangles)
+            for (int v : t.v)
+                if (v >= 0 && v < static_cast<int>(used.size())) used[v] = true;
+        for (size_t i = 0; i < used.size(); ++i)
+            if (used[i]) Grow(e, Place(mesh.positions[i], instance.placement, axes));
+    }
+    return e;
+}
+// The same box in the file's frame (Y negated, times scale metres per unit):
+// what an importer reading the .obj sees.
+inline Extent FileExtent(const Extent& e, double scale)
+{
+    if (e.empty) return e;
+    Extent out;
+    Grow(out, ToFile(e.min, scale));
+    Grow(out, ToFile(e.max, scale));
+    return out;
+}
+
+// ---------------------------------------------------------------------------
 // Textures
 
 // Unreal's ETextureFormat values the exporter reads.

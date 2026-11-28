@@ -2150,7 +2150,7 @@ Workflow::Json WorkflowTools::Request(const Workflow::Json& q)
     else if(op=="connections") result=Editor::Connections(q.at("actor"));
     else if(op=="objective.add") result=Editor::AddObjectiveActor(q.at("owner"),q.at("class"));
     else if(op=="surface.brushes") result=Editor::SelectedSurfaceBrushes();
-    else if(op=="mesh.bounds") result=Editor::SelectedMeshBounds();
+    else if(op=="mesh.bounds") result=q.contains("actors") && !q.at("actors").is_null()?Editor::MeshBounds(q.at("actors")):Editor::SelectedMeshBounds();
     else if(op=="builder.fit") {Editor::FitBuilderBrushToMeshes();result=true;}
     else if(op=="builder.fit.brush") {Editor::FitBuilderBrushToBrushes();result=true;}
     else if(op=="brush.snap.bounds") result=Editor::BrushSnapBounds(q.value("surfaces",false));

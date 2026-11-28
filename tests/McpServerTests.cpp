@@ -387,6 +387,68 @@ void ActorsEdit()
     Check(edited.at("structuredContent").at("undo").at("steps")==1,"undo block");
     Check(Text(h.Call("actors_edit",{{"edits",Json::array({{{"action","explode"},{"actor","Light1"}}})}})).find("edits[0].action must be one of set")!=std::string::npos,"unknown action explained");
 }
+// actors_edit's scale (DrawScale or DrawScale3D through the Map JSON update)
+// and replace_mesh (the editor's replace on the usage rows of the mesh each
+// actor draws, or of every placed copy), in one plan.
+void MeshEdits()
+{
+    Harness h;
+    const Json three={{"path","MyLevel.StaticMeshActor3"},{"class","Engine.StaticMeshActor"}},four={{"path","MyLevel.StaticMeshActor4"},{"class","Engine.StaticMeshActor"}};
+    h.fake.On("actors.query",[&](const Json& a,const CallOptions&)
+    {
+        Json actors=Json::array({three,four});
+        actors[0]["name"]="StaticMeshActor3";actors[1]["name"]="StaticMeshActor4";
+        // replace_mesh reads what the actors draw.
+        if(a.contains("fields")){actors[0]["values"]={{"StaticMesh","StaticMesh'Generic_Ind.Caisses.Caisse01'"}};actors[1]["values"]={{"StaticMesh","None"}};}
+        return Json{{"actors",actors},{"total",2}};
+    });
+    h.fake.On("magic.inspect",[](const Json& a,const CallOptions&){return Json{{"actor",a.at("actor")},{"values",{{"DrawScale","1.000000"}}}};});
+    h.fake.On("authoring.mapid",Json{{"map","c:\\game\\packages\\mapsed\\aquad.sdc"}});
+    auto row=[](const Json& actor,const char* property,bool replaceable,int surface=-1)
+    {return Json{{"actor",actor},{"property",property},{"direct",replaceable},{"replaceable",replaceable},{"selected",false},{"surface",surface}};};
+    const Json five={{"path","MyLevel.StaticMeshActor5"},{"class","Engine.StaticMeshActor"}},six={{"path","MyLevel.Mover6"},{"class","Engine.Mover"}};
+    h.fake.On("usages",Json::array({row(three,"StaticMesh",true),row(five,"StaticMesh",true),row(three,"Skins[0]",true),row(Json(),"BSP surface 4",true,4),row(six,"StaticMesh",false)}));
+    h.fake.On("mcp.plan",Json{{"steps",Json::object()},{"undo",{{"steps",1}}}});
+    auto edited=h.Call("actors_edit",{{"label","Swap crate"},{"edits",Json::array({
+        {{"action","scale"},{"actor","StaticMeshActor3"},{"scale",1.5}},
+        {{"action","scale"},{"actor","StaticMeshActor4"},{"scale",{1,2.25,0.5}}},
+        {{"action","replace_mesh"},{"actor","StaticMeshActor3"},{"to","StaticMesh'AquaD_STM.Caisse01_Edit'"}}})}});
+    Check(edited.at("isError")==false,("scale and replace_mesh run: "+Text(edited)).c_str());
+    auto plan=h.fake.Last("mcp.plan")->args;
+    Check(plan.at("steps").size()==2 && plan.at("steps")[0].at("op")=="authoring.apply" && plan.at("steps")[1].at("op")=="replace","one plan: the document, then the replace");
+    const auto& ops=plan.at("steps")[0].at("args").at("document").at("operations");
+    Check(ops.size()==2 && ops[0].at("properties")==Json({{"DrawScale","1.5"}}) && ops[0].at("before").at("DrawScale")=="1.000000","one number is DrawScale, checked against its value");
+    Check(ops[1].at("properties")==Json({{"DrawScale3D",{{"X","1"},{"Y","2.25"},{"Z","0.5"}}}}),"three are DrawScale3D");
+    const auto& swap=plan.at("steps")[1].at("args");
+    Check(swap.at("source")=="Generic_Ind.Caisses.Caisse01" && swap.at("replacement")=="AquaD_STM.Caisse01_Edit","from the mesh the actor draws to the new one");
+    Check(swap.at("usages")==Json::array({row(three,"StaticMesh",true)}),"only that actor's StaticMesh row: not its Skins, a surface or another actor");
+    Check(h.fake.Last("usages")->args.at("asset")=="Generic_Ind.Caisses.Caisse01" && h.fake.Last("actors.query")->args.at("fields")==Json::array({"StaticMesh"}),"the mesh read, then its usages");
+    // Every placed copy of a mesh.
+    edited=h.Call("actors_edit",{{"edits",Json::array({{{"action","replace_mesh"},{"from","Generic_Ind.Caisses.Caisse01"},{"to","AquaD_STM.Caisse01_Edit"}}})}});
+    Check(edited.at("isError")==false,("every copy: "+Text(edited)).c_str());
+    plan=h.fake.Last("mcp.plan")->args;
+    Check(plan.at("steps").size()==1 && plan.at("steps")[0].at("args").at("usages")==Json::array({row(three,"StaticMesh",true),row(five,"StaticMesh",true)}),"every replaceable StaticMesh row");
+    Check(edited.at("structuredContent").at("changed")==Json::array({"MyLevel.StaticMeshActor3","MyLevel.StaticMeshActor5"}),"the actors it changes");
+    // Refusals, before anything runs.
+    const auto plans=h.fake.Count("mcp.plan");
+    auto refused=[&](const Json& edit,const std::string& expected)
+    {
+        const auto r=h.Call("actors_edit",{{"edits",Json::array({edit})}});
+        Check(r.at("isError")==true && Text(r).find(expected)!=std::string::npos && h.fake.Count("mcp.plan")==plans,("refused ("+expected+"): "+Text(r)).c_str());
+    };
+    refused({{"action","replace_mesh"},{"actor","StaticMeshActor4"},{"to","AquaD_STM.X"}},"draws no static mesh");
+    refused({{"action","replace_mesh"},{"actor","StaticMeshActor4"},{"from","Generic_Ind.Caisses.Caisse01"},{"to","AquaD_STM.X"}},"does not draw");
+    refused({{"action","replace_mesh"},{"actor","StaticMeshActor3"},{"to","Caisse01"}},"full path");
+    refused({{"action","replace_mesh"},{"actor","StaticMeshActor3"}},"needs to");
+    refused({{"action","replace_mesh"},{"from","A.B"},{"to","a.b"}},"both");
+    refused({{"action","replace_mesh"},{"to","A.B"}},"Every edit needs actor");
+    refused({{"action","scale"},{"actor","StaticMeshActor3"},{"scale",0}},"positive");
+    refused({{"action","scale"},{"actor","StaticMeshActor3"},{"scale",{1,2}}},"DrawScale3D");
+    refused({{"action","drop"},{"actor","StaticMeshActor3"},{"surface",7}},"at most 6");
+    h.fake.Clear("usages");
+    h.fake.On("usages",Json::array({row(six,"StaticMesh",false)}));
+    refused({{"action","replace_mesh"},{"from","Generic_Ind.Caisses.Caisse01"},{"to","AquaD_STM.X"}},"No placed actor draws");
+}
 void Escape()
 {
     Harness h;
@@ -847,7 +909,7 @@ void Stub()
 }
 int main()
 {
-    try{Handshake();Errors();Batches();Lists();Status();Queries();Screenshot();Mutations();ActorsEdit();Escape();Resources();Approval();Cancellation();Launch();
+    try{Handshake();Errors();Batches();Lists();Status();Queries();Screenshot();Mutations();ActorsEdit();MeshEdits();Escape();Resources();Approval();Cancellation();Launch();
         OutputSchemas();UndoStack();CancelLaunch();ChangeNotices();Hints();OpsDoc();Stub();}
     catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
     std::cout<<"McpServer passed\n";

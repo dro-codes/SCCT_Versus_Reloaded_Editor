@@ -578,7 +578,7 @@ void AssetsImport()
     Media::WriteFile(t.scratch.dir/"crate.mtl","newmtl Wood\nmap_Kd wood.tga\n");
     const Json items=Json::array({{{"kind","texture"},{"file",(t.scratch.dir/"Brick.tga").string()},{"group","Walls"}},
                                   {{"kind","texture"},{"file",(t.scratch.dir/"grass.png").string()},{"name","Grass"},{"alpha",true}},
-                                  {{"kind","staticmesh"},{"file",(t.scratch.dir/"crate.obj").string()},{"scale",64}}});
+                                  {{"kind","staticmesh"},{"file",(t.scratch.dir/"crate.obj").string()},{"scale",64},{"method","ase"}}});
     // A dry run checks and converts nothing.
     auto r=t.Run("assets_import",{{"items",items},{"dryRun",true}});
     Check(!r.isError && r.structured.at("plan").size()==3 && t.fake.Count("asset.texture")==0 && t.fake.Count("asset.mesh")==0,"dry run: "+Text(r));
@@ -635,10 +635,11 @@ void AssetsImport()
     refused({{"kind","texture"},{"file",(t.scratch.dir/"Brick.tga").string()},{"scale",2}},"staticmesh items");
     refused({{"kind","staticmesh"},{"file",(t.scratch.dir/"Brick.tga").string()}},"OBJ or ASE");
     refused({{"kind","staticmesh"},{"file",(t.scratch.dir/"crate.obj").string()},{"mips",true}},"texture items");
+    refused({{"kind","texture"},{"file",(t.scratch.dir/"Brick.tga").string()},{"collision","parts"}},"staticmesh items");
     refused({{"kind","texture"},{"file","relative.tga"}},"full path");
     // Meshes and textures in one package.
     auto r2=t.Run("assets_import",{{"items",Json::array({{{"kind","texture"},{"file",(t.scratch.dir/"Brick.tga").string()},{"package","AquaD_Mix"}},
-                                                          {{"kind","staticmesh"},{"file",(t.scratch.dir/"crate.obj").string()},{"package","AquaD_Mix"}}})}});
+                                                          {{"kind","staticmesh"},{"file",(t.scratch.dir/"crate.obj").string()},{"package","AquaD_Mix"},{"method","ase"}}})}});
     Check(r2.isError && Text(r2).find("separate packages")!=std::string::npos,"one package, one kind");
     refused(Json::array({items[0],items[0]}),"listed twice");
     // A map without a file.
@@ -648,6 +649,77 @@ void AssetsImport()
     t.fake.Clear("editor.state");
     t.fake.On("editor.state",Json{{"open",false}});
     refused(items[0],"No map is open");
+}
+
+// An OBJ goes through RE+'s Import OBJ Mesh by default: objimport.preview,
+// then objimport.import, the file read where it is; refused before the
+// import when a part's name is taken or the mesh cannot be split.
+void ObjImports()
+{
+    Harness t;
+    const auto dir=Fixtures();
+    t.fake.On("editor.state",Json{{"open",true},{"mapFile","C:\\Games\\SCCT\\Packages\\MapsEd\\AquaD.sdc"},{"level",1}});
+    fs::copy_file(dir/"crate.obj",t.scratch.dir/"crate.obj");
+    const Json preview{{"name","crate"},{"package","AquaD_STM"},{"triangles",12},{"hulls",1},{"collision","a hull per object or group"},{"collisionMode","groups"},
+                       {"parts",Json::array({{{"name","crate"},{"triangles",12},{"hulls",1},{"exists",false}}})},{"error",""},{"warnings",Json::array()}};
+    t.fake.On("objimport.preview",preview);
+    t.fake.On("objimport.import",[](const Json& a,const CallOptions&){return Json{{"name",a.at("name")},{"package",a.at("package")},{"collisionMode",a.value("collision",std::string("parts"))},
+        {"hulls",3},{"parts",Json::array({{{"path","AquaD_STM.crate"}},{{"path","AquaD_STM.crate_2"}}})},{"warnings",Json::array({"A collision tree reached the cap."})}};});
+    t.fake.On("package.save",[](const Json& a,const CallOptions&){return Json{{"package",a.at("package")}};});
+    const auto file=(t.scratch.dir/"crate.obj").string();
+    const Json item{{"kind","staticmesh"},{"file",file},{"scale",100},{"up","z"},{"collision","groups"},{"split",false}};
+    // A dry run previews the OBJ (a read) and imports nothing.
+    auto r=t.Run("assets_import",{{"items",Json::array({item})},{"dryRun",true}});
+    Check(!r.isError && t.fake.Count("objimport.preview")==1 && t.fake.Count("objimport.import")==0 && r.structured.at("plan").at(0).at("preview").at("collisionMode")=="groups",
+          "a dry run previews: "+Text(r));
+    r=t.Run("assets_import",{{"items",Json::array({item})},{"label","Crate"}});
+    Check(!r.isError,"imported: "+Text(r));
+    Check(t.fake.Ops()==std::vector<std::string>({"editor.state","objimport.preview","editor.state","objimport.preview","objimport.import","package.save"}),
+          "preview, import, save: "+Json(t.fake.Ops()).dump());
+    const auto& args=t.fake.Last("objimport.import")->args;
+    Check(args==Json({{"file",file},{"package","AquaD_STM"},{"name","crate"},{"split",false},{"scale",100.0},{"up","z"},{"collision","groups"}}) &&
+          t.fake.Last("objimport.preview")->args==args && t.fake.Last("objimport.import")->label=="Crate","the OBJ where it is, with its options: "+args.dump());
+    Check(!fs::exists(t.work/"imports") || [&]{for(const auto& e:fs::recursive_directory_iterator(t.work/"imports"))if(e.is_regular_file())return false;return true;}(),
+          "nothing converted or copied: the editor reads the OBJ, its .mtl and their images where they are");
+    const auto& made=r.structured.at("created").at(0);
+    Check(made.at("mesh")=="StaticMesh'AquaD_STM.crate'" && made.at("meshes").size()==2 && made.at("collision")==Json({{"mode","groups"},{"hulls",3},{"parts",2}}),
+          "every part, and the collision: "+made.dump());
+    Check(Text(r).find("collision tree reached the cap")!=std::string::npos && t.fake.Last("package.save")->args.at("package")=="AquaD_STM","the import's warnings, then the save");
+    // A part whose name is taken, or a mesh too big without split, is refused before the import.
+    const auto imports=t.fake.Count("objimport.import");
+    auto taken=preview;
+    taken["parts"][0]["exists"]=true;
+    t.fake.Clear("objimport.preview");
+    t.fake.On("objimport.preview",taken);
+    r=t.Run("assets_import",{{"items",Json::array({item})}});
+    Check(r.isError && Text(r).find("AquaD_STM.crate already exists")!=std::string::npos && t.fake.Count("objimport.import")==imports,"a taken name: "+Text(r));
+    auto big=preview;
+    big["error"]="crate has 9000 triangles: Tick Split into parts.";
+    t.fake.Clear("objimport.preview");
+    t.fake.On("objimport.preview",big);
+    r=t.Run("assets_import",{{"items",Json::array({item})}});
+    Check(r.isError && Text(r).find("Split into parts")!=std::string::npos && t.fake.Count("objimport.import")==imports,"too big without split: "+Text(r));
+    // Each method's choices.
+    auto refused=[&](const Json& extra,const std::string& expected,bool schema=true)
+    {
+        auto one=item;
+        for(auto it=extra.begin();it!=extra.end();++it)
+        {
+            if(it.value().is_null())one.erase(it.key());
+            else one[it.key()]=it.value();
+        }
+        const auto result=t.Run("assets_import",{{"items",Json::array({one})}},schema);
+        Check(result.isError && Text(result).find(expected)!=std::string::npos && t.fake.Count("objimport.import")==imports,"refused ("+expected+"): "+Text(result));
+    };
+    refused({{"collision","hulls"}},"collision with objimport");
+    refused({{"method","ase"}},"collision with method ase");
+    refused({{"method","ase"},{"collision",nullptr}},"split is for method objimport");
+    refused({{"method","fbx"}},"method is objimport",false);
+    refused({{"file",(dir/"crate.ase").string()},{"method","objimport"}},"reads .obj files");
+    // method ase passes asset.mesh its collision.
+    t.fake.On("asset.mesh",[](const Json& a,const CallOptions&){return Json{{"mesh",a.at("package").get<std::string>()+"."+a.at("name").get<std::string>()}};});
+    r=t.Run("assets_import",{{"items",Json::array({{{"kind","staticmesh"},{"file",(dir/"crate.ase").string()},{"collision","triangles"},{"name","CrateAse"}}})}});
+    Check(!r.isError && t.fake.Last("asset.mesh")->args.at("collision")=="triangles","an .ase takes asset.mesh's collision: "+Text(r));
 }
 
 int main()
@@ -663,6 +735,7 @@ int main()
         MediaTools(ffmpeg);
         ImportTools();
         AssetsImport();
+        ObjImports();
         std::cout<<"McpMediaTools passed"<<(ffmpeg.empty()?" (without ffmpeg)":" (with ffmpeg)")<<"\n";
         return 0;
     }
