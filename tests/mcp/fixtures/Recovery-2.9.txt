@@ -1,0 +1,44 @@
+Normal source map: C:\Games\SCCT Versus\Packages\MapsEd\ShipD_Recovered.sdc
+Playable map: C:\Games\SCCT Versus\Packages\Maps\ShipD_Recovered.sdc
+Target platform: PC (common and PC-only actors)
+Reconstructed structural brushes: 3011
+Retained actors: 1702
+Preserved and verified original baked mesh colour streams: 812
+Recalculated incompatible mesh colour streams: 0
+Excluded Xbox-only actors: 1
+Xbox-only actors kept as common content: 0
+Corrected stale platform labels on active PC actors: 0
+Cleared references to excluded Xbox actors: 0
+Cleared references to confirmed deleted actors: 0
+Regenerated and verified procedural soft bodies: 0
+Verified solid/empty samples: 61204
+Solid/empty samples the rebuild left different (listed below): 1
+Normal import, geometry/BSP/lighting/path builds, save and reopening verified.
+Original construction-brush grouping/history is not retained. Inspect the reconstructed map and test gameplay before distribution.
+Compatible original baked mesh colours are preserved during conversion; mismatched vertex counts use verified recalculated lighting. Original BSP lighting is resampled onto matching rebuilt surfaces, with atlas-content checks after saving and reopening. Unmatched chart texels retain recalculated lighting. Ordinary builds preserve the existing bake. Use Build > Recalculate Lighting explicitly to replace it; a fresh bake may differ from the original.
+
+Brushes: 24,310 cells from the compiled BSP -> 3,011 structural brushes (88% fewer), plus 20 sheet brushes.
+Brush faces: 140,220 -> 19,804 (86% fewer); 21,118 polygons written after restoring materials.
+Merging: 12,402 cells joined along shared faces, 1,630 brushes grown over neighbours (4,102 more absorbed), 2,211 matching surfaces combined.
+Stood in for: 3 cells left out, 1 brushes left out, 4 brushes with a wall the compiled map drew nothing on (kept invisible).
+Lights the cook stripped: 2 still in the compiled file, 12 stand-ins fitted to the lightmaps; 5 to check.
+Space: 1 of 61,204 solid/empty samples differ from the compiled map; the report lists where.
+
+Lights the cook stripped:
+2 lights the cook took out of the level are still in the file (another object refers to them): they are the author's and bake as they did
+12 stand-in lights were fitted to the bake (mean error 3.1 to 1.4); they restore the look, not the author's lights (about two in five sit where a lost light was)
+a rebake differs from the compiled lightmaps by 6.2 bytes on average with the lights the map kept, 2.9 with the recovered lights
+
+Items that did not come back cleanly (12):
+Actor left out	SPickupXbox3	Xbox-only in the compiled map; the recovered map is for PC.
+Cells left out	3 slivers	Thinner than a hundredth of a unit: the editor's BSP builder cannot tell their two sides apart.
+Brush left out	Near 1024, -512, 96	The editor cannot import it: two of its faces are on one plane. Its space is solid in the recovered map.
+Wall with no surface	RecoveredVolume40	320 square units of wall the compiled map drew nothing on. Kept invisible, as in the original.
+Wall with no surface	More	2 further ones are not listed.
+Zone portal left out	Surface 311	None of its polygons can be imported by the editor.
+Lights kept in the file	2 lights	The cook took them out of the level but still wrote them, because another object refers to them. They are back in the map as the author made them.
+Light to check	Light17	The compiled lightmaps hold only 40% of its light: it may have been added, moved or changed after the map's last light build.
+Light to check	More lights	4 further lights are not listed.
+Stand-in lights	12 lights	No editor copy of this bake was found among 3 searched, so these lights were fitted to the compiled lightmaps (RecoveredLight0 onwards, group RecoveredLights). They restore the look where a relight would otherwise come out darker; they are not the author's lights.
+Space differs	1024.0, -512.0, 96.0	Solid in the compiled map, empty in the rebuilt one: the editor's BSP build split the brushes here differently. Check the geometry at this point.
+BSP lighting not preserved	Surface 42	300 of 512 lighting texels (58%) found no original lighting and kept the new bake.
