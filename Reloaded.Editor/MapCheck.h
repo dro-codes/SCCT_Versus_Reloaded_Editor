@@ -19,7 +19,8 @@ namespace MapCheck
     // so its Reachability rows follow.
     void ReachabilityChanged();
     // The checks the window runs, on the map as last built, with the
-    // [MapCheck] settings; logged like a Refresh. UI thread only. ToJson
-    // (MapCheckModel.h) is the bridge's mapcheck.run reply.
+    // [MapCheck] settings, and the Reachability rows from the last run; logged
+    // like a Refresh. UI thread only. ToJson (MapCheckModel.h) is the bridge's
+    // mapcheck.run reply.
     Report Measure();
 }

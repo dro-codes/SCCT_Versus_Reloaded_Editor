@@ -183,7 +183,7 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `emitterlib.save` {entry, members, map}
 - `emitterlib.delete` {id}
 - `emitterlib.update` {id}
-- `objimport.import` {file, package, group, name, scale, up} → imports an OBJ as a static mesh into the map's own package
+- `objimport.import` {file, package, group, name, scale, up, collision, split, partTriangles, place} → imports an OBJ as a static mesh (File > Import OBJ Mesh); over MCP it and the .mtl's textures go only into MyLevel (the default, the map itself) or the map's own <Map>_<name> package such as <Map>_STM, else refused before anything runs: not_map_owned, package_name (<Map>, Amb_<Map>, or a base name another kind of package has), unsaved_map (a <Map>_ package before the map's first save)
 - `prefab.save` {name, members} → saves the selection as a new prefab in the library
 
 ## Build
