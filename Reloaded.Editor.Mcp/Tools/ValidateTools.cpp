@@ -18,9 +18,11 @@ namespace
 
     const std::vector<std::string>& Groups()
     {
-        static const std::vector<std::string> groups{"wiki", "design", "security", "mapcheck", "lighting", "release"};
+        static const std::vector<std::string> groups{"wiki", "design", "security", "mapcheck", "lighting", "release", "stealth", "performance"};
         return groups;
     }
+    // Measured by the editor, and slow on a big map: run only when include names them.
+    bool OnRequest(const std::string& group) { return group == "stealth" || group == "performance"; }
     // A bridge read that may fail without failing the check: what went wrong
     // is noted in sources, and the rules that need it stay quiet.
     Json Optional(ToolContext& c, Json& sources, const char* key, const std::string& op, const Json& args = Json::object(), unsigned timeoutMs = 120000)
@@ -272,7 +274,9 @@ namespace
                 throw std::runtime_error("include takes " + Join(Groups()) + "; \"" + group + "\" is not one of them.");
             include.insert(group);
         }
-        if (include.empty()) include.insert(Groups().begin(), Groups().end());
+        if (include.empty())
+            for (const auto& group : Groups())
+                if (!OnRequest(group)) include.insert(group);
         const auto only = Strings(a, "rules");
         const bool withInfo = Bool(a, "info", true);
         const auto limit = static_cast<size_t>(Integer(a, "limit", 200, 1, 2000));
@@ -316,6 +320,8 @@ namespace
                     compiled.push_back(f);
                 }
                 sources["spec"] = specSource == "spec" ? std::string("compiled offline") : "compiled offline from " + specSource;
+                for (const char* group : {"stealth", "performance"})
+                    if (include.count(group)) sources[group] = "not measured: the editor measures it on the open map, not on a spec";
 #else
                 return Fail("This build of Reloaded.Editor.Mcp has no level-spec compiler, so a spec cannot be checked offline. Check the open map (leave spec out) or pass a rules scene.");
 #endif
@@ -403,6 +409,25 @@ namespace
             if (Has(a, "modes")) extra["modes"] = a.at("modes");
             if (Has(a, "release")) extra["release"] = Object(a, "release");
             scene = Rules::SceneFromQuery(actors, extra);
+            // The editor's measurements: the Light and Shadow Map at each
+            // objective and on the way to it from the spies, and the Render Budget.
+            if (include.count("stealth"))
+            {
+                auto request = Rules::StealthProbes(scene);
+                request["regions"] = 0;
+                scene.stealth = Optional(c, sources, "stealth", "lightshadow.scan", request, 600000);
+                if (scene.stealth.is_object())
+                    sources["stealth"] = "lightshadow.scan: " + Count(scene.stealth.value("patches", size_t{0}), "floor patch", "floor patches") + ", " +
+                                         Count(request.at("points").size(), "objective") + " and " + Count(request.at("routes").size(), "route") + " measured" +
+                                         (scene.stealth.value("truncated", false) ? " (sampling stopped at its cap)" : "");
+            }
+            if (include.count("performance"))
+            {
+                scene.performance = Optional(c, sources, "performance", "renderbudget.scan", {{"top", 30}}, 300000);
+                if (scene.performance.is_object())
+                    sources["performance"] = "renderbudget.scan: " + Count(scene.performance.value("zonesTotal", size_t{0}), "zone") + ", " +
+                                             std::to_string(scene.performance.value("zonesOver", size_t{0})) + " over the RE+ guideline";
+            }
         }
         if (profile.empty()) profile = "draft";
 
@@ -485,10 +510,11 @@ void RegisterValidateTools(Registry& registry)
         "scct://docs/tool-reference#map_validate what each group covers.\n"
         "Each finding has severity, rule, wikiPage (scct://wiki/<page>), message, actors and usually fix: on the live map {tool, args, note?}, the call that "
         "repairs it; for a spec {spec: [{pointer, merge | change}], note?}, the edit of that spec. Errors come first; summary counts them all. profile draft "
-        "(default, or the spec's) or release (stricter). include runs only some groups and makes only their editor calls.";
+        "(default, or the spec's) or release (stricter). include runs only some groups and makes only their editor calls; stealth (Light and Shadow Map) and "
+        "performance (Render Budget), measured on the open map, run only when named.";
     t.inputSchema = S::Input(
         {{"profile", S::Enum({"draft", "release"}, "Severities: draft for a map in progress (default), release before sharing it.")},
-         {"include", S::Array({{"type", "string"}, {"enum", Groups()}}, "Groups to run, default all (scct://docs/tool-reference#map_validate says what each holds).")},
+         {"include", S::Array({{"type", "string"}, {"enum", Groups()}}, "Groups to run, default all but stealth and performance (scct://docs/tool-reference#map_validate).")},
          {"spec", S::Free("A scct.level-spec to check offline instead of the open map (scct://schema/level-spec).")},
          {"path", S::String("Instead of spec: a .level.json file on this machine (absolute, or relative to the work directory), or scct://examples/<name>.")},
          {"scene", S::Free("Advanced: a rules scene (LevelRulesModel.h) to check as it is.")},
@@ -506,7 +532,8 @@ void RegisterValidateTools(Registry& registry)
                    {"message", {{"type", "string"}}},
                    {"actors", {{"type", "array"}, {"items", {{"type", "string"}}}}},
                    {"fix", {{"type", "object"}}},
-                   {"pointer", {{"type", "string"}}}}},
+                   {"pointer", {{"type", "string"}}},
+                   {"basis", {{"type", "string"}}}}},
                  {"required", {"severity", "rule", "wikiPage", "message"}}};
     t.outputSchema = {{"type", "object"},
                       {"properties",

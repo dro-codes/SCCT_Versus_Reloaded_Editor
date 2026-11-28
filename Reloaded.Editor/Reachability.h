@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "WorkflowModel.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -35,4 +36,21 @@ namespace Reachability
     unsigned Version();
     // One line for a status bar: what is shown, or how far the run has got.
     std::string Status();
+
+    // The bridge's reach ops (McpLifecycle.cpp; McpAnalysisModel.h reads the
+    // requests and writes the replies). They run on the editor's UI thread,
+    // as the timer that steps the fill does, so a call never sees a step half
+    // taken; a run on a map that is no longer open is stopped first.
+    // - StartRun, reach.run {team?: spy, merc or both}: the run going on or
+    //   the result for the map as it is, when it covers the team; else a new
+    //   run of that team (with any team the one going on covered). It returns
+    //   at once with reach.status's answer and started.
+    // - RunStatus, reach.status {}: idle, running, done or stopped, cells and
+    //   area per team, and once done the objectives, pickups and starts out
+    //   of reach. Done but stale: the map changed since; StartRun runs again.
+    // - RunCells, reach.cells {team?, box?, max?}: the cells (so far, while
+    //   running), an even spread of at most max.
+    Workflow::Json StartRun(const Workflow::Json& request);
+    Workflow::Json RunStatus(const Workflow::Json& request);
+    Workflow::Json RunCells(const Workflow::Json& request);
 }

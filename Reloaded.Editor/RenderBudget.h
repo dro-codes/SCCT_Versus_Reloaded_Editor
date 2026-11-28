@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "WorkflowModel.h"
 
 // Build > Render Budget...: per zone, the static meshes, triangles, actors,
 // BSP nodes and surfaces, materials, textures and emitters, flagged against
@@ -14,4 +15,10 @@ namespace RenderBudget
 
     bool HandleCommand(UINT command);
     void Open(HWND owner);
+    // renderbudget.scan (McpLifecycle.cpp; McpAnalysisModel.h reads the
+    // request and writes the reply): the zones against the guidelines,
+    // hotspots and meshes by cost, measured afresh without the window, which
+    // keeps what it shows. With view, also what the perspective viewport's
+    // camera draws, which repaints that viewport once.
+    Workflow::Json Scan(const Workflow::Json& request, bool view);
 }

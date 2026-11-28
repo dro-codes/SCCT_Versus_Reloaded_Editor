@@ -3,6 +3,7 @@
 #undef max
 #include "Reachability.h"
 #include "ReachabilityModel.h"
+#include "McpAnalysisModel.h"
 #include "MapCheck.h"
 #include "MeasureModel.h"
 #include "WorkflowEditor.h"
@@ -59,6 +60,8 @@ struct Run
     std::unique_ptr<Reach::Flood> floods[2];
     int phase = 0;   // the team being filled; 2 when both are done
     unsigned generation = 0, revision = 0;
+    unsigned teams = 3;   // the teams asked for: 1 spies, 2 mercs
+    unsigned number = 0;  // counted from the editor's start, for reach.status
     Clock::time_point started{}, shown{};
 };
 
@@ -75,13 +78,15 @@ struct State
     Reach::Summary summary;
     std::vector<Reach::Finding> findings;
     size_t cells[2] = {};
-    bool worked[2] = {};
+    bool worked[2] = {}, truncated[2] = {};
     double cell = 32, seconds = 0;
+    unsigned teams = 3, number = 0;
     // A run cancelled or failed on this map as it was: Map Check and the plan
     // do not start another by themselves until it changes.
     bool stopped = false;
-    unsigned stoppedGeneration = 0, stoppedRevision = 0;
+    unsigned stoppedGeneration = 0, stoppedRevision = 0, stoppedNumber = 0, stoppedTeams = 0;
     std::string status;
+    unsigned runs = 0;
     UINT_PTR timer = 0;
     unsigned version = 0;
     bool overlayFaulted = false;
@@ -180,6 +185,8 @@ void Abandon(const std::string& why)
         state.stopped = true;
         state.stoppedGeneration = state.run->generation;
         state.stoppedRevision = state.run->revision;
+        state.stoppedNumber = state.run->number;
+        state.stoppedTeams = state.run->teams;
     }
     state.run.reset();
     StopTimer();
@@ -204,14 +211,24 @@ void Finish()
     state.patches = Reach::Patches(floods);
     state.summary = Reach::Summarise(state.patches);
     state.findings = Reach::Findings(run.scene, floods);
+    // A team the run was not asked for has starts all the same: no note says it has none.
+    for (int team : {Reach::kSpy, Reach::kMerc})
+        if (!(run.teams & (1u << team)))
+        {
+            const auto none = "No " + std::string(Reach::TeamName(team, false)) + " starts";
+            state.findings.erase(std::remove_if(state.findings.begin(), state.findings.end(), [&](const Reach::Finding& f) { return f.check == none; }), state.findings.end());
+        }
     state.cell = run.floods[0] ? run.floods[0]->GetSettings().cell : run.floods[1] ? run.floods[1]->GetSettings().cell : state.options.settings.cell;
     size_t calls = 0;
     for (int team : {Reach::kSpy, Reach::kMerc})
     {
         state.worked[team] = floods[team] != nullptr;
+        state.truncated[team] = floods[team] && floods[team]->Truncated();
         state.cells[team] = floods[team] ? floods[team]->Nodes().size() : 0;
         calls += floods[team] ? floods[team]->Calls() : 0;
     }
+    state.teams = run.teams;
+    state.number = run.number;
     state.generation = run.generation;
     state.revision = run.revision;
     state.seconds = std::chrono::duration<double>(Clock::now() - run.started).count();
@@ -264,13 +281,15 @@ void CALLBACK Tick(HWND, UINT, UINT_PTR, DWORD)
     }
 }
 
-// Starts a run on the open map. Throws with a plain message when it cannot.
-void Start()
+// Starts a run on the open map for some teams (1 spies, 2 mercs). Throws with
+// a plain message when it cannot.
+void Start(unsigned teams = 3)
 {
     Load();
     state.run.reset();
     StopTimer();
     auto run = std::make_unique<Run>();
+    run->teams = teams & 3u;
     run->started = run->shown = Clock::now();
     run->scene = Editor::ReachabilityScene();
     // Step and walkable slope from Map Design's Movement limits when the map
@@ -296,13 +315,15 @@ void Start()
     {
         bool any = false;
         for (const auto& start : run->scene.starts) any = any || start.team == team;
-        if (any) run->floods[team] = std::make_unique<Reach::Flood>(*run->world, run->scene.pawns[team], state.options.settings, bounds);
+        if (any && (run->teams & (1u << team))) run->floods[team] = std::make_unique<Reach::Flood>(*run->world, run->scene.pawns[team], state.options.settings, bounds);
     }
-    if (!run->floods[0] && !run->floods[1]) throw std::runtime_error("The map has no spy or merc player starts to walk from.");
+    if (!run->floods[0] && !run->floods[1])
+        throw std::runtime_error(run->teams == 3 ? std::string("The map has no spy or merc player starts to walk from.")
+                                                 : "The map has no " + std::string(Reach::TeamName(run->teams == 1 ? Reach::kSpy : Reach::kMerc, false)) + " player starts to walk from.");
     for (size_t i = 0; i < run->scene.starts.size(); ++i)
     {
         const auto& start = run->scene.starts[i];
-        if (start.team == Reach::kSpy || start.team == Reach::kMerc) run->floods[start.team]->AddStart(static_cast<int>(i), start.location);
+        if ((start.team == Reach::kSpy || start.team == Reach::kMerc) && run->floods[start.team]) run->floods[start.team]->AddStart(static_cast<int>(i), start.location);
     }
     for (int team : {Reach::kSpy, Reach::kMerc})
     {
@@ -312,6 +333,7 @@ void Start()
                     + ", drop " + Reach::Number(p.maxDrop) + "; " + std::to_string(run->scene.targets.size()) + " objectives and pickups");
     }
     if (!CurrentMap(run->generation, run->revision)) throw std::runtime_error("No map is open.");
+    run->number = ++state.runs;
     state.run = std::move(run);
     state.patches.clear();
     state.done = false;
@@ -320,9 +342,9 @@ void Start()
     state.timer = SetTimer(nullptr, 0, kTickEvery, Tick);
     ++state.version;
 }
-bool TryStart()
+bool TryStart(unsigned teams = 3)
 {
-    try { Start(); return true; }
+    try { Start(teams); return true; }
     catch (const std::exception& e)
     {
         state.run.reset();
@@ -331,7 +353,11 @@ bool TryStart()
         state.patches.clear();
         state.status = e.what();
         unsigned generation = 0, revision = 0;
-        if (CurrentMap(generation, revision)) { state.stopped = true; state.stoppedGeneration = generation; state.stoppedRevision = revision; }
+        if (CurrentMap(generation, revision))
+        {
+            state.stopped = true; state.stoppedGeneration = generation; state.stoppedRevision = revision;
+            state.stoppedNumber = 0; state.stoppedTeams = teams & 3u;
+        }
         Logger::log(std::string("Reachability: not worked out: ") + e.what());
         ++state.version;
         return false;
@@ -568,5 +594,108 @@ std::string Status()
     const auto& s = state.summary;
     return "Reachability map: green both teams " + Reach::Number(static_cast<double>(s.both)) + " cells, blue spies only " + Reach::Number(static_cast<double>(s.spies))
         + ", red mercs only " + Reach::Number(static_cast<double>(s.mercs)) + (revision != state.revision ? " (the map changed since)" : "") + ". " + Reach::kNotModelled + ".";
+}
+
+namespace
+{
+// Where the run stands. One on a map that is no longer open stops now, as
+// the timer would at its next tick, so no reply describes a map that is gone.
+Mcp::Analysis::ReachReport Report()
+{
+    Load();
+    Mcp::Analysis::ReachReport r;
+    unsigned generation = 0, revision = 0;
+    const bool open = CurrentMap(generation, revision);
+    if (state.run && (!open || generation != state.run->generation)) Abandon("Another map was opened, so the reachability run stopped.");
+    if (state.run)
+    {
+        const auto& run = *state.run;
+        r.status = "running";
+        r.run = run.number;
+        r.teams = run.teams;
+        r.cell = CellSize();
+        r.seconds = std::chrono::duration<double>(Clock::now() - run.started).count();
+        for (int team : {Reach::kSpy, Reach::kMerc})
+        {
+            const auto* flood = run.floods[team].get();
+            r.worked[team] = flood != nullptr;
+            r.nodes[team] = flood ? flood->Nodes().size() : 0;
+            r.truncated[team] = flood && flood->Truncated();
+        }
+        return r;
+    }
+    if (state.done && open && generation == state.generation)
+    {
+        r.status = "done";
+        r.run = state.number;
+        r.teams = state.teams;
+        r.stale = revision != state.revision;
+        r.cell = state.cell;
+        r.seconds = state.seconds;
+        for (int team : {Reach::kSpy, Reach::kMerc})
+        {
+            r.worked[team] = state.worked[team];
+            r.nodes[team] = state.cells[team];
+            r.truncated[team] = state.truncated[team];
+        }
+        r.summary = state.summary;
+        r.findings = state.findings;
+        return r;
+    }
+    r.cell = state.options.settings.cell;
+    if (state.stopped && open && generation == state.stoppedGeneration)
+    {
+        r.status = "stopped";
+        r.run = state.stoppedNumber;
+        r.teams = state.stoppedTeams;
+        r.stale = revision != state.stoppedRevision;
+    }
+    r.message = state.status;
+    return r;
+}
+} // namespace
+
+Workflow::Json StartRun(const Workflow::Json& request)
+{
+    const unsigned teams = Mcp::Analysis::ReadTeams(request);
+    auto report = Report();
+    const bool covers = (report.teams & teams) == teams;
+    const bool running = report.status == "running";
+    bool started = false;
+    if (running ? !covers : !(report.status == "done" && !report.stale && covers))
+    {
+        // A run going on for the other team goes on with this one too.
+        if (!TryStart(teams | (running ? report.teams : 0u))) throw std::runtime_error("Reachability did not start: " + state.status);
+        started = true;
+        report = Report();
+    }
+    auto out = Mcp::Analysis::ReachStatusJson(report);
+    out["started"] = started;
+    return out;
+}
+
+Workflow::Json RunStatus(const Workflow::Json&)
+{
+    return Mcp::Analysis::ReachStatusJson(Report());
+}
+
+Workflow::Json RunCells(const Workflow::Json& request)
+{
+    namespace Analysis = Mcp::Analysis;
+    const unsigned teams = Analysis::ReadTeams(request);
+    const auto box = Analysis::ReadBox(request);
+    const auto max = static_cast<size_t>(Analysis::Integer(request, "max", 2000, 1, static_cast<int>(Analysis::kMaxCells)));
+    const auto report = Report();
+    Workflow::Json out;
+    if (report.status == "running") out = Analysis::ReachCellsJson(PartialPatches(*state.run), report.cell, teams, box, max);
+    else if (report.status == "done") out = Analysis::ReachCellsJson(state.patches, report.cell, teams, box, max);
+    else
+        throw Mcp::Bridge::Error(Mcp::Bridge::Code::Refused, "No reachability run is going on or done on the map as it is: start one with reach.run, then read reach.status until it is done."
+                                 + (report.message.empty() ? std::string() : " The last one: " + report.message), "no_run");
+    out["run"] = report.run;
+    out["status"] = report.status;
+    out["partial"] = report.status == "running";
+    out["stale"] = report.stale;
+    return out;
 }
 }

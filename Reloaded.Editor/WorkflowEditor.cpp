@@ -22,6 +22,7 @@
 #include "LightShadowModel.h"
 #include "RecoveredLightsNative.h"
 #include "ReachabilityModel.h"
+#include "RenderBudgetModel.h"
 #include "LevelSnapshot.h"
 #include "CharacterSkinsModel.h"
 #include "ConveyorModel.h"

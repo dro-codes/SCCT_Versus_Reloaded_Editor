@@ -15,6 +15,9 @@
 #include "MapCheck.h"
 #include "MapCheckModel.h"
 #include "LightingBudget.h"
+#include "LightShadowMap.h"
+#include "Reachability.h"
+#include "RenderBudget.h"
 #include "MinimapWindow.h"
 #include "SoundBrowser.h"
 #include "LightmapFix.h"
@@ -41,7 +44,8 @@
 // of the viewports, run the checks and write the map's packages: what the File
 // and Build menus (Recover Compiled Map among them), Level Snapshot, Map Check, Lighting Budget, Generate Minimap,
 // the Static Mesh Browser's import and the Sound Browser's Build UAS do,
-// without their dialogs, and what Map Design keeps of the map. Every handler
+// without their dialogs, what Map Design keeps of the map, and the Light and
+// Shadow Map, Reachability Map and Render Budget as measurements. Every handler
 // runs on the editor's UI thread with the whole request, {"op", ...args}.
 namespace McpOps
 {
@@ -705,6 +709,28 @@ namespace
 
     // ---------------------------------------------------------- pictures --
 
+    // A camera given in a request, {location, rotation}: the viewport's
+    // camera moves there, and the view returned puts it back afterwards
+    // (Editor::RestoreView), as Working Views restore it.
+    Json PlaceCamera(const LevelSnapshot::Perspective& viewport, const Json& camera, const std::string& kind)
+    {
+        if (!camera.is_object()) Invalid("camera is {location: [x, y, z], rotation: [pitch, yaw, roll]}.");
+        auto view = Editor::CaptureView();
+        Json entry;
+        for (const auto& c : view.at("cameras")) if (c.value("slot", -1) == viewport.slot) entry = c;
+        if (entry.is_null()) throw std::runtime_error("The " + kind + " viewport's camera could not be read.");
+        auto moved = entry;
+        if (camera.contains("location"))
+        {
+            const auto at = camera.at("location").get<Workflow::Vector>();
+            for (double v : at) if (!std::isfinite(v) || std::abs(v) > 1000000) Invalid("camera.location is [x, y, z] inside the world.");
+            moved["position"] = at;
+        }
+        if (camera.contains("rotation")) moved["rotation"] = camera.at("rotation").get<Workflow::Rotation>();
+        Editor::RestoreView({{"cameras", Json::array({moved})}, {"actors", Json::array()}});
+        return {{"cameras", Json::array({entry})}, {"actors", Json::array()}};
+    }
+
     Json Screenshot(const Json& q)
     {
         const auto kind = q.value("viewport", std::string("perspective"));
@@ -714,26 +740,9 @@ namespace
         const auto viewport = LevelSnapshot::FindViewport(kind);
 
         // A camera given in the request: the viewport's camera moves there for
-        // the shot and goes back afterwards, as Working Views restore it.
+        // the shot and goes back afterwards.
         Json restore;
-        if (q.contains("camera") && !q.at("camera").is_null())
-        {
-            const auto& camera = q.at("camera");
-            auto view = Editor::CaptureView();
-            Json entry;
-            for (const auto& c : view.at("cameras")) if (c.value("slot", -1) == viewport.slot) entry = c;
-            if (entry.is_null()) throw std::runtime_error("The " + kind + " viewport's camera could not be read.");
-            restore = {{"cameras", Json::array({entry})}, {"actors", Json::array()}};
-            auto moved = entry;
-            if (camera.contains("location"))
-            {
-                const auto at = camera.at("location").get<Workflow::Vector>();
-                for (double v : at) if (!std::isfinite(v) || std::abs(v) > 1000000) Invalid("camera.location is [x, y, z] inside the world.");
-                moved["position"] = at;
-            }
-            if (camera.contains("rotation")) moved["rotation"] = camera.at("rotation").get<Workflow::Rotation>();
-            Editor::RestoreView({{"cameras", Json::array({moved})}, {"actors", Json::array()}});
-        }
+        if (q.contains("camera") && !q.at("camera").is_null()) restore = PlaceCamera(viewport, q.at("camera"), kind);
         Editor::CameraState framed;
         auto putBack = [&]
         {
@@ -754,6 +763,29 @@ namespace
         catch (...) { putBack(); throw; }
         putBack();
         return {{"png", Bridge::Base64(picture.png)}, {"mimeType", "image/png"}, {"width", picture.width}, {"height", picture.height}, {"viewport", kind}};
+    }
+
+    // ---------------------------------------------------------- analyses --
+
+    // renderbudget.scan {zone, camera, top}: camera true also measures what
+    // the perspective viewport's camera draws where it stands; {location,
+    // rotation} puts that camera there for the measure and back afterwards.
+    Json RenderBudgetScan(const Json& q)
+    {
+        const auto camera = q.contains("camera") ? q.at("camera") : Json();
+        if (camera.is_null() || camera == false) return RenderBudget::Scan(q, false);
+        if (camera == true) return RenderBudget::Scan(q, true);
+        const auto viewport = LevelSnapshot::FindPerspective();
+        const auto restore = PlaceCamera(viewport, camera, "perspective");
+        Json result;
+        try { result = RenderBudget::Scan(q, true); }
+        catch (...)
+        {
+            try { Editor::RestoreView(restore); } catch (const std::exception&) {}
+            throw;
+        }
+        try { Editor::RestoreView(restore); } catch (const std::exception& e) { result["warning"] = std::string("The camera was not put back: ") + e.what(); }
+        return result;
     }
 
     // ------------------------------------------------- packages and assets --
@@ -1077,6 +1109,19 @@ void RegisterLifecycle()
     Read("view.screenshot", Screenshot);
     Read("mapcheck.run", [](const Json&) -> Json { return MapCheck::ToJson(MapCheck::Measure()); });
     Read("lighting.budget", [](const Json&) -> Json { return LightingBudget::Measure(); });
+
+    // Analyses (McpAnalysisModel.h), without their windows or overlays.
+    // Reachability's fill goes on in the timer between calls; these read it
+    // on the same thread.
+    Read("lightshadow.scan", [](const Json& q) -> Json
+    {
+        McpBridge::OpProgress("sampling");
+        return LightShadowMap::Scan(q);
+    });
+    Read("reach.run", [](const Json& q) -> Json { return Reachability::StartRun(q); });
+    Read("reach.status", [](const Json& q) -> Json { return Reachability::RunStatus(q); });
+    Read("reach.cells", [](const Json& q) -> Json { return Reachability::RunCells(q); });
+    Read("renderbudget.scan", RenderBudgetScan);
 
     Read("design.pieces", DesignPieces);
 

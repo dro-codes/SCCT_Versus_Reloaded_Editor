@@ -7,6 +7,7 @@
 #include "../Reloaded.Editor.Mcp/BridgeClient.h"
 #include "../Reloaded.Editor.Mcp/Tools/Common.h"
 #include "../Reloaded.Editor.Mcp/Embedded.h"
+#include "../Reloaded.Editor/McpAnalysisModel.h"
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -284,6 +285,73 @@ void Queries()
     Check(design.at("structuredContent").at("brushes")==1 && item.at("bounds").at("max")[1]==128 && !item.contains("edges") && item.at("edgeCount")==2,"design bounds instead of edges");
     auto plan=h.Call("plan_render");
     Check(plan.at("isError")==false && plan.at("structuredContent").at("pieces")==1 && plan.at("structuredContent").at("actors")==1,"live plan scene");
+}
+// map_query's editor measurements: the replies as the editor writes them
+// (McpAnalysisModel.h), read back as text, and reachability's start and poll.
+void Analyses()
+{
+    namespace A=Mcp::Analysis;
+    Harness h;
+    std::vector<LightShadow::Cell> cells;
+    for(int i=0;i<20;++i)
+    {
+        LightShadow::Cell c;c.at={i*64.0+32,32,0};c.band=i<15?LightShadow::Band::Exposed:LightShadow::Band::Hidden;c.value=i<15?150:10;c.baked=c.value;
+        cells.push_back(c);
+    }
+    const std::map<int,std::string> names{{1,"Lobby"}};
+    LightShadow::Settings settings;settings.cell=64;
+    h.fake.On("lightshadow.scan",A::ScanJson(cells,std::vector<int>(cells.size(),1),names,A::ReadScan({{"maxPatches",2}},settings),false));
+    auto stealth=h.Call("map_query",{{"what","stealth"},{"zone","Lobby"},{"limit",2},{"options",{{"thresholds",{{"hiddenBelow",30}}},{"regions",1},{"bogus",1}}}});
+    const auto* scan=h.fake.Last("lightshadow.scan");
+    Check(stealth.at("isError")==false && scan->args.at("zone")=="Lobby" && scan->args.at("maxPatches")==2 && scan->args.at("thresholds").at("hiddenBelow")==30 &&
+          scan->args.at("regions")==1 && !scan->args.contains("bogus"),"stealth's arguments go to lightshadow.scan");
+    Check(scan->timeoutMs>=600000,"a big map takes a while to sample");
+    Check(Text(stealth).find("20 floor patches over 81,920 square units, 25.0% hidden, 0.0% partly visible, 75.0% exposed")!=std::string::npos,"the bands as the editor measured them");
+    Check(Text(stealth).find("Largest exposed region: 15 patches (61,440 square units) around [480, 32, 0] in Lobby")!=std::string::npos,"the largest regions");
+    Check(stealth.at("structuredContent").at("samples").size()==2 && stealth.at("structuredContent").at("next")[0].at("args").at("include")[0]=="stealth","samples, then map_validate");
+
+    // Reachability: the first call starts the fill, a later one finds it done.
+    A::ReachReport running;running.status="running";running.run=4;running.teams=1;running.nodes={300,0};running.worked={true,false};running.seconds=2;
+    auto reply=A::ReachStatusJson(running);reply["started"]=true;
+    h.fake.On("reach.run",reply);
+    auto first=h.Call("map_query",{{"what","reachability"},{"team","spy"},{"box",{{"min",{0,0,0}},{"max",{100,100,100}}}}});
+    Check(first.at("isError")==false && h.fake.Last("reach.run")->args.at("team")=="spy","reachability starts a run for the team asked for");
+    Check(Text(first).find("Reachability run 4 is working it out")!=std::string::npos && Text(first).find("spies 300 cells")!=std::string::npos,"how far it has got");
+    const auto& again=first.at("structuredContent").at("next")[0];
+    Check(again.at("tool")=="map_query" && again.at("args").at("what")=="reachability" && again.at("args").at("team")=="spy" && h.fake.Count("reach.cells")==0,"and to call again");
+    A::ReachReport done=running;done.status="done";done.summary.spies=250;done.summary.both=50;
+    done.findings={{1,"Spies cannot reach","Term1 is out of the spies' reach on foot.",{"MyLevel.Term1"}}};
+    h.fake.Clear("reach.run");
+    h.fake.On("reach.run",A::ReachStatusJson(done));
+    std::vector<Reach::Patch> patches{{{16,16,0},3},{{48,16,0},1},{{900,900,0},1}};
+    h.fake.On("reach.cells",[&](const Json& args,const CallOptions&){return A::ReachCellsJson(patches,32,A::ReadTeams(args),A::ReadBox(args),static_cast<size_t>(args.value("max",2000)));});
+    auto second=h.Call("map_query",{{"what","reachability"},{"team","spy"},{"box",{{"min",{0,0,0}},{"max",{100,100,100}}}},{"limit",50}});
+    const auto& r=second.at("structuredContent");
+    Check(Text(second).find("spies 300 cells (307,200 square units)")!=std::string::npos && Text(second).find("Objectives out of reach: Term1 (spies)")!=std::string::npos,"what spies reach, and what they do not");
+    Check(Text(second).find("Ladders")!=std::string::npos && !r.contains("next"),"what is not modelled; nothing to wait for");
+    Check(r.at("cellList").at("total")==2 && h.fake.Last("reach.cells")->args.at("max")==50 && h.fake.Last("reach.cells")->args.at("box").at("max")[0]==100,"the cells in the box");
+
+    // Performance: the Render Budget's zones against the guideline.
+    RenderBudget::Scene scene;
+    scene.zoneNames={{1,"Lobby"},{2,"Vault"}};
+    std::vector<std::string> paths;
+    for(int i=0;i<6;++i)
+    {
+        RenderBudget::Item item;item.name="Crate"+std::to_string(i);item.zone=1;item.kind=RenderBudget::Kind::StaticMesh;item.drawn=true;item.triangles=800;item.mesh="Pkg.Crate";
+        scene.items.push_back(item);paths.push_back("MyLevel.Crate"+std::to_string(i));
+    }
+    RenderBudget::Guidelines guide;guide.perZone[RenderBudget::StaticMeshes]=5;
+    const auto report=RenderBudget::Analyse(scene,guide);
+    h.fake.On("renderbudget.scan",[&](const Json& args,const CallOptions&){return A::BudgetJson(scene,report,paths,A::ReadBudget(args));});
+    auto performance=h.Call("map_query",{{"what","performance"},{"limit",500},{"camera",false}});
+    const auto* budget=h.fake.Last("renderbudget.scan");
+    Check(performance.at("isError")==false && budget->args.at("top")==100 && budget->args.at("camera")==false,"top is at most 100; camera passed through");
+    Check(Text(performance).find("1 of 2 zones over the RE+ guideline")!=std::string::npos && Text(performance).find("Lobby (staticMeshes 6 of 5)")!=std::string::npos,"the zones over");
+    Check(Text(performance).find("Pkg.Crate (6 x 800 triangles)")!=std::string::npos && performance.at("structuredContent").at("next")[0].at("args").at("include")[0]=="performance","costliest meshes");
+    h.fake.Clear("lightshadow.scan");
+    h.fake.Fail("lightshadow.scan",Bridge::Code::EditorError,"The map has no BSP. Build its geometry first.");
+    auto failed=h.Call("map_query",{{"what","stealth"}});
+    Check(failed.at("isError")==true && Text(failed).find("Build its geometry")!=std::string::npos,"the editor's refusal comes back");
 }
 void Screenshot()
 {
@@ -652,7 +720,8 @@ void OutputSchemas()
         total+=size;
         Check(size<4500,(t.at("name").get<std::string>()+" is "+std::to_string(size)+" bytes in tools/list").c_str());
     }
-    Check(total<26000,("the session, query and escape tools take "+std::to_string(total)+" bytes").c_str());
+    // 26,000 until map_query read the editor's analyses (stealth, reachability, performance).
+    Check(total<26450,("the session, query and escape tools take "+std::to_string(total)+" bytes").c_str());
 }
 // editor_undo with no arguments takes back this server's own calls, newest
 // first, and never undoes blindly.
@@ -847,7 +916,7 @@ void Stub()
 }
 int main()
 {
-    try{Handshake();Errors();Batches();Lists();Status();Queries();Screenshot();Mutations();ActorsEdit();Escape();Resources();Approval();Cancellation();Launch();
+    try{Handshake();Errors();Batches();Lists();Status();Queries();Analyses();Screenshot();Mutations();ActorsEdit();Escape();Resources();Approval();Cancellation();Launch();
         OutputSchemas();UndoStack();CancelLaunch();ChangeNotices();Hints();OpsDoc();Stub();}
     catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
     std::cout<<"McpServer passed\n";

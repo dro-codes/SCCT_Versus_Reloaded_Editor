@@ -2,6 +2,7 @@
 #include "Common.h"
 #include "../Embedded.h"
 #include "../RecoveryReportModel.h"
+#include "../AnalysisReportModel.h"
 #include <set>
 #if !defined(RE_MCP_STANDALONE) && __has_include("../PlanRender.h")
 #include "../PlanRender.h"
@@ -334,6 +335,52 @@ namespace
             if (sidecar.is_null()) return Ok({{"sidecar", nullptr}}, "This map has no level spec yet: level_build stores one when it applies a spec.");
             return Ok({{"sidecar", sidecar}}, "The level spec level_build last applied to this map (with its hash), which incremental builds diff against.");
         }
+        // The editor's analyses, measured in the editor (scct://docs/ops):
+        // the server repeats the numbers, it does not judge them.
+        if (what == "stealth")
+        {
+            Json q = Json::object();
+            if (Has(a, "options"))
+                for (const char* key : {"thresholds", "patchSize", "source", "regions"})
+                    if (Has(a.at("options"), key)) q[key] = a.at("options").at(key);
+            for (const char* key : {"zone", "box"}) if (Has(a, key)) q[key] = a.at(key);
+            if (Has(a, "limit")) q["maxPatches"] = limit;
+            auto scan = Call(c, "lightshadow.scan", q, {}, false, 600000);
+            const auto text = AnalysisReport::Stealth(scan);
+            scan["next"] = Json::array({Next("map_validate", "Findings from these measurements: objectives with no dark approach, exposed routes and zones.", {{"include", {"stealth"}}})});
+            return Ok(scan, text);
+        }
+        if (what == "reachability")
+        {
+            Json q = Json::object();
+            if (Has(a, "team")) q["team"] = a.at("team");
+            // Starts a run unless one is going on or done for the map as it is.
+            auto status = Call(c, "reach.run", q);
+            const auto text = AnalysisReport::Reach(status);
+            if (!AnalysisReport::ReachDone(status))
+            {
+                auto again = q;
+                again["what"] = "reachability";
+                status["next"] = Json::array({Next("map_query", "The fill goes on in the editor between calls: ask again in a few seconds.", again)});
+            }
+            else if (Has(a, "box") || Has(a, "limit"))
+            {
+                auto cells = q;
+                if (Has(a, "box")) cells["box"] = a.at("box");
+                cells["max"] = limit;
+                status["cellList"] = Call(c, "reach.cells", cells);
+            }
+            return Ok(status, text);
+        }
+        if (what == "performance")
+        {
+            Json q{{"top", Has(a, "limit") ? std::min<size_t>(limit, 100) : size_t{10}}};
+            for (const char* key : {"zone", "camera"}) if (Has(a, key)) q[key] = a.at(key);
+            auto scan = Call(c, "renderbudget.scan", q, {}, false, 300000);
+            const auto text = AnalysisReport::Performance(scan);
+            scan["next"] = Json::array({Next("map_validate", "Findings from these measurements: zones over the guideline and heavy meshes.", {{"include", {"performance"}}})});
+            return Ok(scan, text);
+        }
         return Fail("Unknown what \"" + what + "\".");
     }
 
@@ -596,9 +643,12 @@ void RegisterQueryTools(Registry& registry)
             "(Tag/Event links, with the unresolved ones), spawns, missions, security, cameras, lights, stages (story sectors), design (blockout brushes with "
             "bounds), ges, spec (the level spec last applied).\n"
             "- recovery: map_recover's Recovery Report for the open map or file (a recovered map or its Recovery.txt; offline): categories with what to do, "
-            "rows by category, limit (200) and offset.";
+            "rows by category, limit (200) and offset.\n"
+            "- stealth (lit floor by zone, largest regions; zone, box, limit, options), reachability (where teams walk; call again until done; team, box, "
+            "limit), performance (Render Budget by zone; zone, camera, limit): editor measurements, scct://docs/tool-reference#map_query.";
         t.inputSchema = S::Input(
-            {{"what", S::Enum({"summary", "actors", "actor", "level", "schema", "assets", "wiring", "spawns", "missions", "security", "cameras", "lights", "stages", "design", "ges", "spec", "recovery"},
+            {{"what", S::Enum({"summary", "actors", "actor", "level", "schema", "assets", "wiring", "spawns", "missions", "security", "cameras", "lights", "stages", "design", "ges", "spec", "recovery",
+                               "stealth", "reachability", "performance"},
                               "What to read.")},
              {"classes", S::Array({{"type", "string"}}, "actors: class names or paths (IsA). schema: the classes.")},
              {"tags", {{"type", "array"}, {"items", {{"type", "string"}}}}},
@@ -615,7 +665,11 @@ void RegisterQueryTools(Registry& registry)
              {"query", S::String("assets: text in the asset path.")},
              {"file", S::String("recovery: the map or Recovery.txt.")},
              {"category", {{"anyOf", Json::array({{{"type", "string"}}, {{"type", "array"}, {"items", {{"type", "string"}}}}})}}},
-             {"offset", {{"type", "integer"}, {"minimum", 0}}}},
+             {"offset", {{"type", "integer"}, {"minimum", 0}}},
+             {"zone", {{"type", {"integer", "string"}}}},
+             {"team", {{"enum", {"spy", "merc", "both"}}}},
+             {"camera", {{"type", {"boolean", "object"}}}},
+             {"options", {{"type", "object"}}}},
             {"what"});
         t.readOnly = true;
         t.idempotent = true;

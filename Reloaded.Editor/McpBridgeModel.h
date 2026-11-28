@@ -138,6 +138,11 @@ namespace Mcp::Bridge
             {"mover.selected", P::Read, true}, {"mover.state", P::Read, true}, {"mover.outline", P::Read, true},
             {"mover.candidates", P::Read, true}, {"prefab.counts", P::Read, true}, {"prefab.instances", P::Read, true},
             {"prefab.selectinstance", P::Read, true}, {"prefab.selectall", P::Read, true}, {"objimport.preview", P::Read, true},
+            // The Light and Shadow Map, Reachability and Render Budget as
+            // measurements (McpAnalysisModel.h). reach.run only starts the
+            // fill the editor's timer steps; nothing in the map changes.
+            {"lightshadow.scan", P::Read, true}, {"reach.run", P::Read, true}, {"reach.status", P::Read, true}, {"reach.cells", P::Read, true},
+            {"renderbudget.scan", P::Read, true},
             // Undoable map edits.
             {"authoring.apply", P::Undoable, true}, {"select", P::Undoable, true},
             {"design.block", P::Undoable, true}, {"design.blockbatch", P::Undoable, true}, {"design.align", P::Undoable, true},

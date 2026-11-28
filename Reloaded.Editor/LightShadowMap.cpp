@@ -5,6 +5,7 @@
 #include "WindowPlacement.h"
 #include "Appearance.h"
 #include "LightShadowModel.h"
+#include "McpAnalysisModel.h"
 #include "MeasureModel.h"
 #include "WorkflowEditor.h"
 #include "GridSizeShortcutState.h"
@@ -609,5 +610,54 @@ void SetPlanLayer(bool on)
 {
     state.planLayer = on;
     UpdateTimer();
+}
+
+Workflow::Json Scan(const Workflow::Json& request)
+{
+    namespace Analysis = Mcp::Analysis;
+    Load();
+    const auto r = Analysis::ReadScan(request, state.settings);
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    const auto generation = Workflow::Editor::MapGeneration(), revision = Workflow::Editor::ContentRevision();
+    std::vector<Cell> cells;
+    bool truncated = false, reused = false;
+    size_t lights = 0;
+    if (!r.box.set && state.sampled && !state.stale && state.generation == generation && state.revision == revision
+        && Analysis::SameSampling(state.settings, r.settings))
+    {
+        cells = state.cells;
+        truncated = state.truncated;
+        reused = true;
+    }
+    else
+    {
+        LightShadow::Scene scene;
+        Workflow::Editor::LightShadowScene(scene, r.settings);
+        Analysis::KeepFloors(scene, r.box, r.settings.cell + r.settings.chest);
+        lights = scene.lights.size();
+        auto result = LightShadow::SampleCells(scene, r.settings);
+        // Lit with a cache of its own: the overlay's is kept for its next sample.
+        LightShadow::LightCache cache;
+        LightShadow::Relight(scene, result.cells, r.settings, cache);
+        cells = std::move(result.cells);
+        truncated = result.truncated;
+    }
+    LightShadow::ApplyBands(cells, r.settings);
+    std::vector<Workflow::Vector> points;
+    points.reserve(cells.size());
+    for (const auto& cell : cells) points.push_back(Analysis::ZoneProbe(cell));
+    std::map<int, std::string> names;
+    const auto zones = Workflow::Editor::PointZones(points, names);
+    std::vector<Workflow::Vector>().swap(points);
+    Analysis::CheckZone(r.zone, names);
+    auto out = Analysis::ScanJson(cells, zones, names, r, truncated);
+    out["reused"] = reused;
+    if (!reused) out["lights"] = lights;
+    const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
+    out["seconds"] = std::round(seconds * 10) / 10;
+    Logger::log("LightShadowMap: scanned for MCP: " + std::to_string(cells.size()) + " patches" + (reused ? " (the overlay's)" : "") + (truncated ? ", truncated" : "")
+                + " in " + std::to_string(static_cast<int>(seconds * 1000)) + " ms");
+    return out;
 }
 }

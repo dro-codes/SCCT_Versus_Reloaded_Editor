@@ -30,7 +30,9 @@
 //              and release.optimise are folded in (only it reads the files)},
 //    playerCounts: [{objective, min, max}], targets: [{mission, sizes[8]}],
 //    documents: [scct.map-changes], schema: authoring.schema's result,
-//    mapCheck: mapcheck.run's result, lighting: lighting.budget's result}
+//    mapCheck: mapcheck.run's result, lighting: lighting.budget's result,
+//    stealth: lightshadow.scan's result (with StealthProbes' near and
+//    routes), performance: renderbudget.scan's result}
 // Values are written as Map JSON and InspectActor write them: every leaf a
 // string, strings JSON-quoted, enums bare, bools True/False, references
 // Class'MyLevel.Name', Class'Name', {"$ref": "id"} or a bare name, structs
@@ -86,6 +88,8 @@ namespace Mcp::Rules
         // Beyond the contract: what map_validate fetched besides the actors.
         Json mapCheck;                  // mapcheck.run's result; null when not run
         Json lighting;                  // lighting.budget's result; null when not run
+        Json stealth;                   // lightshadow.scan's result; null when not run
+        Json performance;               // renderbudget.scan's result; null when not run
         Json documents = Json::array(); // scct.map-changes documents to check with Authoring::Validate
         Json schema;                    // authoring.schema's result, for values a document writes
     };
@@ -218,6 +222,16 @@ namespace Mcp::Rules
             {"mapcheck.row", "home", "reported", "reported", "A row of the editor's Map Check (RE+ Tools > Map Check), at its own severity."},
             {"lighting.budget", "lighting", "warning", "warning", "Lights over the lighting budget's build warning: too many lights reach one BSP leaf or overlap."},
             {"lighting.guideline", "lighting", "info", "info", "Lights over the lighting budget's guideline (every shipped map is; the build warning is what matters)."},
+            // Measured by the editor (map_validate include stealth, performance).
+            {"stealth.objective-exposed", "lighting", "warning", "warning",
+             "An objective with no hidden floor within 1024 units on its storey: spies have no dark approach (RE+ Light and Shadow Map, brightness at chest height)."},
+            {"stealth.route-exposed", "lighting", "info", "warning",
+             "At least 60% of the floor on the straight line from the nearest spy start to an objective is exposed (RE+ Light and Shadow Map)."},
+            {"stealth.exposed-zone", "lighting", "info", "info", "At least 60% of a zone's walkable floor is exposed: little cover for spies crossing it (RE+ Light and Shadow Map)."},
+            {"stealth.unbaked", "lighting", "info", "warning", "Most walkable floor has no baked lighting yet, so the stealth estimate counts in-game lights only: build the lighting first."},
+            {"performance.zone-over", "home", "warning", "warning",
+             "RE+ guideline: a zone holds more static meshes, triangles, actors, BSP nodes, materials, textures or emitters than the densest zone of any shipped Versus map (Render Budget)."},
+            {"performance.heavy-mesh", "home", "info", "info", "RE+ guideline: a static mesh drawn with more triangles than the heaviest placed in a shipped Versus map (4,200; Render Budget)."},
             // Overview.
             {"info.summary", "home", "info", "info", "What the map holds: starts per team, missions, objectives, cameras, security, lights, GEs and pieces."},
             {"info.travel", "spawn-points", "info", "info", "How far each side's nearest start is from each objective, as the crow flies, with the time at 300 units a second."}};
@@ -229,10 +243,12 @@ namespace Mcp::Rules
         return nullptr;
     }
     // What map_validate's include list switches a rule with: wiki, design,
-    // security, mapcheck, lighting or release.
+    // security, mapcheck, lighting, release, stealth or performance.
     inline std::string Group(const std::string& rule)
     {
         auto starts = [&](const char* prefix) { return rule.rfind(prefix, 0) == 0; };
+        if (starts("stealth.")) return "stealth";
+        if (starts("performance.")) return "performance";
         if (starts("design.") || starts("layout.")) return "design";
         if (starts("security.")) return "security";
         if (starts("mapcheck.") || rule == "zones.leak") return "mapcheck";
@@ -240,6 +256,19 @@ namespace Mcp::Rules
         if (starts("release.") || starts("settings.") || starts("interface.")) return "release";
         return "wiki";
     }
+
+    // What a finding rests on: "RE+ guideline" for a rule no wiki page sets
+    // (its wikiPage is home), "wiki" for the rest.
+    inline std::string Basis(const std::string& rule)
+    {
+        return rule.rfind("performance.", 0) == 0 ? "RE+ guideline" : "wiki";
+    }
+    // The stealth rules' lines, on the Light and Shadow Map's bands (RE+'s,
+    // as no wiki page gives numbers): how near an objective hidden floor must
+    // be, and the exposed share of a zone or route, of at least so many patches.
+    constexpr int kStealthApproach = 1024;
+    constexpr double kStealthExposed = 60;
+    constexpr size_t kStealthZonePatches = 16, kStealthRoutePatches = 4, kStealthProbes = 64;
 
     // Property names actors.query must fetch for Check. SoftBody and
     // SBody are guesses at the native ESoftBody reference, which the wiki
@@ -678,6 +707,8 @@ namespace Mcp::Rules
             if (j.contains("release") && j.at("release").is_object()) s.release = j.at("release");
             if (j.contains("mapCheck")) s.mapCheck = j.at("mapCheck");
             if (j.contains("lighting")) s.lighting = j.at("lighting");
+            if (j.contains("stealth")) s.stealth = j.at("stealth");
+            if (j.contains("performance")) s.performance = j.at("performance");
             if (j.contains("documents") && j.at("documents").is_array()) s.documents = j.at("documents");
             if (j.contains("schema")) s.schema = j.at("schema");
             PlayerCounts(Get(j, "playerCounts"), Get(j, "targets"), s.actors);
@@ -2109,6 +2140,112 @@ namespace Mcp::Rules
                 else if (l.value("over", false))
                     Add("lighting.guideline", "The lighting budget is over its guideline, as every shipped map is" + (summary.empty() ? std::string(".") : ": " + summary), paths);
             }
+            static double Num(const Json& j, const char* key) { return j.is_object() && j.contains(key) && j.at(key).is_number() ? j.at(key).get<double>() : 0; }
+            static double Share(const Json& row, const char* band) { return Num(Get(row, "percent"), band); }
+            std::string NameAt(const std::string& path) const
+            {
+                const auto* a = index.First(index.byPath, Lower(path));
+                return a ? Name(*a) : Last(path);
+            }
+            // The Light and Shadow Map's measurements: lightshadow.scan with
+            // StealthProbes' points and routes.
+            void Stealth()
+            {
+                const auto& l = scene.stealth;
+                if (!l.is_object()) return;
+                const double patches = Num(l, "patches");
+                if (patches > 0 && Num(l, "unbaked") * 2 > patches && GetString(Get(l, "settings"), {"source"}) != "lights")
+                    Add("stealth.unbaked", Round(100 * Num(l, "unbaked") / patches) + "% of the walkable floor has no baked lighting, so the stealth findings count in-game lights only.", {},
+                        Fix("map_build", {{"what", "all"}}, "Build the lighting, then check again."));
+                for (const auto& zone : Get(l, "zones"))
+                {
+                    if (Num(zone, "patches") < static_cast<double>(kStealthZonePatches) || Share(zone, "exposed") < kStealthExposed) continue;
+                    Add("stealth.exposed-zone", GetString(zone, {"name"}) + ": " + Round(Share(zone, "exposed"), 1) + "% of its walkable floor is exposed and " + Round(Share(zone, "hidden"), 1) +
+                            "% hidden, at chest height: little cover for spies crossing it.", {},
+                        Fix("map_query", {{"what", "stealth"}, {"zone", Get(zone, "zone")}}, "Its largest exposed regions show where; darken them (fewer or dimmer in-game lights, Echelon shadows) or add cover."));
+                }
+                for (const auto& point : Get(l, "near"))
+                {
+                    if (Num(point, "patches") <= 0 || Num(Get(point, "area"), "hidden") > 0) continue;
+                    const auto path = GetString(point, {"id"});
+                    const auto nearest = Get(point, "nearestHidden");
+                    Add("stealth.objective-exposed", NameAt(path) + " has no hidden floor within " + Round(Num(point, "radius")) + " units on its storey (" + Round(Share(point, "exposed"), 1) +
+                            "% exposed, " + Round(Share(point, "partial"), 1) + "% partly visible)" +
+                            (nearest.is_object() ? "; the nearest hidden patch is " + Round(Num(nearest, "distance")) + " units away" : std::string("; none on its storey")) +
+                            ": spies have no dark approach.",
+                        {path}, Fix("map_query", {{"what", "stealth"}, {"box", Around(Get(point, "at"), Num(point, "radius"))}},
+                                    "Its floor's brightness, patch by patch (limit): darken the way in (Echelon shadows, dimmer or fewer in-game lights) or give cover in reach."));
+                }
+                for (const auto& route : Get(l, "routes"))
+                {
+                    if (Num(route, "patches") < static_cast<double>(kStealthRoutePatches) || Share(route, "exposed") < kStealthExposed) continue;
+                    const auto path = GetString(route, {"id"});
+                    const auto* target = index.First(index.byPath, Lower(path));
+                    const auto* start = target ? NearestSpy(*target) : nullptr;
+                    std::vector<std::string> actors;
+                    if (start) actors.push_back(start->path);
+                    actors.push_back(path);
+                    Add("stealth.route-exposed", "The straight way from " + (start ? "spy start " + Name(*start) : std::string("the nearest spy start")) + " to " + NameAt(path) + " (" +
+                            Round(Num(route, "length")) + " units) crosses " + Round(Num(route, "patches")) + " floor patches: " + Round(Share(route, "exposed"), 1) + "% exposed, " +
+                            Round(Share(route, "hidden"), 1) + "% hidden, as the crow flies.",
+                        actors, Fix("map_query", {{"what", "reachability"}, {"team", "spy"}},
+                                    "Check the way spies really walk there, then break the exposed stretch with shadow or cover; the wiki's level-ingredients lists searchlights (SProjoFixe) and smoke (SExtincteur) as stealth tools."));
+                }
+            }
+            // A box around a point's floor for map_query what stealth: the
+            // radius across, and the height window lightshadow.scan uses.
+            static Json Around(const Json& at, double radius)
+            {
+                if (!at.is_array() || at.size() != 3) return Json();
+                const double x = at[0].get<double>(), y = at[1].get<double>(), z = at[2].get<double>();
+                return {{"min", Json::array({x - radius, y - radius, z - 256})}, {"max", Json::array({x + radius, y + radius, z + 64})}};
+            }
+            const Actor* NearestSpy(const Actor& target) const
+            {
+                const Actor* best = nullptr;
+                double distance = 0;
+                for (const auto* s : spies)
+                    if (const double d = Distance(s->position, target.position); !best || d < distance) { best = s; distance = d; }
+                return best;
+            }
+            // The Render Budget's measurements (renderbudget.scan): zones over
+            // the guideline and meshes heavier than any shipped map places.
+            void Performance()
+            {
+                const auto& p = scene.performance;
+                if (!p.is_object()) return;
+                for (const auto& zone : Get(p, "zones"))
+                {
+                    const auto over = Get(zone, "over");
+                    if (!over.is_array() || over.empty()) continue;
+                    const auto totals = Get(zone, "totals"), limits = Get(Get(p, "guidelines"), "perZone");
+                    std::string what;
+                    for (const auto& metric : over)
+                    {
+                        if (!metric.is_string()) continue;
+                        const auto key = metric.get<std::string>();
+                        what += (what.empty() ? "" : ", ") + Round(Num(totals, key.c_str())) + " " + MetricWords(key) + " (guideline " + Round(Num(limits, key.c_str())) + ")";
+                    }
+                    std::vector<std::string> actors;
+                    for (const auto& h : Get(p, "hotspots"))
+                        if (Get(h, "zone") == Get(zone, "zone") && GetString(h, {"kind"}) == "zone")
+                            for (const auto& a : Get(h, "actors")) if (a.is_string() && actors.size() < 30 && std::find(actors.begin(), actors.end(), a.get<std::string>()) == actors.end()) actors.push_back(a.get<std::string>());
+                    Add("performance.zone-over", GetString(zone, {"name"}) + " holds " + what + ": more than the densest zone of any shipped Versus map (RE+ guideline, Render Budget).", actors,
+                        Fix("map_query", {{"what", "performance"}, {"zone", Get(zone, "zone")}}, "Its meshes by cost show what to merge, simplify or remove; a zone portal that splits the space lets the engine cull each part."));
+                }
+                for (const auto& h : Get(p, "hotspots"))
+                {
+                    if (GetString(h, {"kind"}) != "mesh") continue;
+                    std::vector<std::string> actors;
+                    for (const auto& a : Get(h, "actors")) if (a.is_string()) actors.push_back(a.get<std::string>());
+                    Add("performance.heavy-mesh", (actors.empty() ? std::string("A static mesh") : NameAt(actors.front())) + " is drawn with " + Round(Num(h, "value")) +
+                            " triangles, more than the heaviest mesh placed in a shipped Versus map (" + Round(Num(h, "limit")) + "; RE+ guideline, Render Budget).", actors);
+                }
+            }
+            static std::string MetricWords(const std::string& key)
+            {
+                return key == "staticMeshes" ? "static meshes" : key == "bspNodes" ? "BSP nodes" : key;
+            }
             void Summary()
             {
                 std::string text = std::to_string(spies.size()) + " spy start(s), " + std::to_string(mercs.size()) + " merc start(s), " + std::to_string(missions.size()) + " mission(s), " +
@@ -2140,6 +2277,8 @@ namespace Mcp::Rules
                 Design();
                 MapCheck();
                 Lighting();
+                Stealth();
+                Performance();
                 Summary();
             }
         };
@@ -2157,10 +2296,27 @@ namespace Mcp::Rules
         std::stable_sort(checker.out.begin(), checker.out.end(), [&](const Finding& a, const Finding& b) { return rank(a.severity) < rank(b.severity); });
         return std::move(checker.out);
     }
+    // lightshadow.scan's points and routes for the stealth rules: each
+    // objective device (terminal, bomb target, flag or objective trigger),
+    // with the approach radius, and the straight line to it from the nearest
+    // spy start; both by the device's path. At most kStealthProbes of each.
+    inline Json StealthProbes(const Scene& scene)
+    {
+        Detail::Checker checker(scene, "draft");
+        Json points = Json::array(), routes = Json::array();
+        for (const auto* t : checker.triggers)
+        {
+            if (points.size() >= kStealthProbes) break;
+            points.push_back({{"id", t->path}, {"at", t->position}, {"radius", kStealthApproach}});
+            if (const auto* start = checker.NearestSpy(*t)) routes.push_back({{"id", t->path}, {"from", start->position}, {"to", t->position}});
+        }
+        return {{"points", points}, {"routes", routes}};
+    }
     inline Json ToJson(const Finding& f)
     {
         Json out{{"severity", f.severity}, {"rule", f.rule}, {"wikiPage", f.wikiPage}, {"message", f.message}, {"actors", f.actors}};
         if (!f.fix.is_null()) out["fix"] = f.fix;
+        if (Basis(f.rule) != "wiki") out["basis"] = Basis(f.rule);
         return out;
     }
     inline Json Summary(const std::vector<Finding>& findings)
@@ -2180,7 +2336,8 @@ namespace Mcp::Rules
                                      {"objects.", "Gameplay objects"}, {"softbody.", "SoftBody actors"}, {"movers.", "Movers"}, {"fish.", "Fish"}, {"tutorials.", "Map tutorials"},
                                      {"events.", "Events"}, {"level.", "Level properties"}, {"authoring.", "Change documents"}, {"settings.", "Map Settings"},
                                      {"interface.", "Interface textures"}, {"release.", "Release"}, {"ge.", "Geometric events"}, {"design.", "Map Design check"},
-                                     {"mapcheck.", "Map Check"}, {"info.", "Overview"}};
+                                     {"mapcheck.", "Map Check"}, {"stealth.", "Stealth (Light and Shadow Map)"}, {"performance.", "Performance (Render Budget)"},
+                                     {"info.", "Overview"}};
         std::string md =
             "# Validation rules\n\n"
             "map_validate checks the open map (or a level spec, offline) against these rules. Each finding has a severity, the rule id below, "
@@ -2188,7 +2345,9 @@ namespace Mcp::Rules
             "arguments that repair it.\n\n"
             "Profiles: **draft** for a map in progress, **release** before sharing it. Severities per profile are listed as draft / release; "
             "\"reported\" keeps the severity of the check the rule folds in. map_validate's include list switches groups: wiki (most rules), "
-            "design (Map Design pieces), security, mapcheck, lighting, release (Map Settings, interface textures, packages).\n\n"
+            "design (Map Design pieces), security, mapcheck, lighting, release (Map Settings, interface textures, packages); stealth (the Light and Shadow Map) and "
+            "performance (the Render Budget) are measured by the editor and run only when include names them. A finding whose rule no wiki page sets carries "
+            "basis \"RE+ guideline\".\n\n"
             "Distances are in Unreal units (about 1 cm each); Z is up.\n";
         std::set<std::string> shown;
         for (const auto& area : areas)

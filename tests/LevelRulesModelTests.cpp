@@ -162,11 +162,14 @@ int main()
             Check(!rule.description.empty() && rule.description.back()=='.',rule.id+" description");
             Check(Rules::FindRule(rule.id)==&rule,"find "+rule.id);
             const auto group=Rules::Group(rule.id);
-            Check(group=="wiki" || group=="design" || group=="security" || group=="mapcheck" || group=="lighting" || group=="release","group of "+rule.id);
+            Check(group=="wiki" || group=="design" || group=="security" || group=="mapcheck" || group=="lighting" || group=="release" || group=="stealth" || group=="performance","group of "+rule.id);
+            Check(Rules::Basis(rule.id)=="wiki" || rule.wikiPage=="home",rule.id+": a rule no wiki page sets cites home");
         }
         Check(Rules::FindRule("no.such")==nullptr,"unknown rule");
         Check(Rules::Group("security.wiring")=="security" && Rules::Group("layout.unreachable")=="design" && Rules::Group("zones.leak")=="mapcheck" && Rules::Group("lighting.budget")=="lighting" &&
-              Rules::Group("lighting.static-effect")=="wiki" && Rules::Group("settings.ranges")=="release" && Rules::Group("spawns.too-few")=="wiki","groups");
+              Rules::Group("lighting.static-effect")=="wiki" && Rules::Group("settings.ranges")=="release" && Rules::Group("spawns.too-few")=="wiki" &&
+              Rules::Group("stealth.route-exposed")=="stealth" && Rules::Group("performance.zone-over")=="performance","groups");
+        Check(Rules::Basis("performance.heavy-mesh")=="RE+ guideline" && Rules::Basis("stealth.unbaked")=="wiki" && Rules::Basis("camnet.loop")=="wiki","what findings rest on");
         const auto markdown=Rules::CatalogMarkdown();
         for(const auto& id:ids)Check(markdown.find("`"+id+"`")!=std::string::npos,"markdown lists "+id);
         Check(markdown.find("# Validation rules")==0 && markdown.find("208")!=std::string::npos,"markdown header and GE numbers");
@@ -864,6 +867,65 @@ int main()
             Fails("lighting.guideline",t,"release","info");
             Passes("lighting.guideline",good);
             Passes("lighting.budget",good);
+        }
+        {
+            // The Light and Shadow Map's measurements, as lightshadow.scan
+            // answers StealthProbes' points and routes.
+            const auto probes=Rules::StealthProbes(Rules::SceneFromJson(good));
+            Check(probes.at("points").size()==2 && probes.at("points")[0].at("id")=="Term1" && probes.at("points")[1].at("id")=="Flag1" && probes.at("points")[0].at("radius")==1024,
+                  "a probe at each objective device");
+            Check(probes.at("routes").size()==2 && probes.at("routes")[0].at("from")==Json::array({-200,200,48}) && probes.at("routes")[0].at("to")==Json::array({0,1500,78}),
+                  "a straight route from the nearest spy start");
+            auto band=[](double hidden,double partial,double exposed){return Json{{"hidden",hidden},{"partial",partial},{"exposed",exposed}};};
+            auto scan=[&](Json zones,Json around,Json routes,double unbaked=0)
+            {
+                return Json{{"patches",100},{"unbaked",unbaked},{"settings",{{"source","combined"}}},{"zones",zones},{"near",around},{"routes",routes}};
+            };
+            auto s=good;
+            s["stealth"]=scan(Json::array(),Json::array(),Json::array(),60);
+            Check(Fails("stealth.unbaked",s,"release","warning").fix.at("tool")=="map_build","unbaked floor: build the lighting");
+            Fails("stealth.unbaked",s,"draft","info");
+            s["stealth"]["settings"]["source"]="lights";
+            Passes("stealth.unbaked",s);
+            s["stealth"]=scan(Json::array({{{"zone",2},{"name","Server room"},{"patches",40},{"percent",band(5,20,75)}}}),Json::array(),Json::array());
+            auto f=Fails("stealth.exposed-zone",s,"release","info");
+            Check(f.message.find("Server room: 75.0% of its walkable floor is exposed")==0 && f.fix.at("args").at("zone")==2 && f.wikiPage=="lighting","an exposed zone, cited to the lighting page");
+            s["stealth"]["zones"][0]["patches"]=10;
+            Passes("stealth.exposed-zone",s);
+            s["stealth"]=scan(Json::array(),Json::array({{{"id","Term1"},{"at",{0,1500,78}},{"radius",1024},{"patches",30},{"area",{{"hidden",0},{"partial",4096},{"exposed",118784}}},
+                                                           {"percent",band(0,3.3,96.7)},{"nearestHidden",{{"distance",1500},{"at",{0,0,0}}}}}}),Json::array());
+            f=Fails("stealth.objective-exposed",s,"draft","warning");
+            Check(f.actors==std::vector<std::string>{"Term1"} && f.message.find("Term1 has no hidden floor within 1024 units")==0 && f.message.find("1500 units away")!=std::string::npos,"an exposed approach");
+            Check(f.fix.at("args").at("box").at("min")==Json::array({-1024,476,-178}),"its fix reads the floor around it");
+            s["stealth"]["near"][0]["area"]["hidden"]=4096;
+            Passes("stealth.objective-exposed",s);
+            s["stealth"]["near"][0]["patches"]=0;
+            Passes("stealth.objective-exposed",s);
+            s["stealth"]=scan(Json::array(),Json::array(),Json::array({{{"id","Term1"},{"patches",20},{"length",1315},{"percent",band(5,15,80)}}}));
+            f=Fails("stealth.route-exposed",s,"release","warning");
+            Fails("stealth.route-exposed",s,"draft","info");
+            const auto route=f;
+            Check(f.actors==std::vector<std::string>({"SpyStart3","Term1"}) && f.message.find("spy start SpyStart3 to Term1 (1315 units)")!=std::string::npos,"an exposed route names its start");
+            s["stealth"]["routes"][0]["percent"]["exposed"]=40;
+            Passes("stealth.route-exposed",s);
+            for(const char* rule:{"stealth.unbaked","stealth.exposed-zone","stealth.objective-exposed","stealth.route-exposed"})Passes(rule,good);
+
+            // The Render Budget's, as renderbudget.scan answers.
+            auto p=good;
+            p["performance"]={{"guidelines",{{"perZone",{{"staticMeshes",538},{"triangles",42735}}}}},
+                              {"zones",Json::array({{{"zone",3},{"name","Lobby"},{"over",{"staticMeshes","triangles"}},{"totals",{{"staticMeshes",600},{"triangles",50000}}}},
+                                                    {{"zone",4},{"name","Hall"},{"over",Json::array()},{"totals",{{"staticMeshes",10}}}}})},
+                              {"hotspots",Json::array({{{"kind","zone"},{"zone",3},{"actors",{"Ammo1","Med1"}}},{{"kind","mesh"},{"zone",3},{"value",5000},{"limit",4200},{"actors",{"Door1"}}}})}};
+            f=Fails("performance.zone-over",p,"draft","warning");
+            Check(f.message.find("Lobby holds 600 static meshes (guideline 538), 50000 triangles (guideline 42735)")==0 && f.actors==std::vector<std::string>({"Ammo1","Med1"}) && f.wikiPage=="home",
+                  "a zone over the guideline, with the actors to look at");
+            Check(Rules::ToJson(f).at("basis")=="RE+ guideline" && !Rules::ToJson(route).contains("basis"),"marked as an RE+ guideline");
+            f=Fails("performance.heavy-mesh",p,"release","info");
+            Check(f.actors==std::vector<std::string>{"Door1"} && f.message.find("Door1 is drawn with 5000 triangles")==0,"a heavy mesh");
+            p["performance"]["zones"][0]["over"]=Json::array();
+            p["performance"]["hotspots"]=Json::array();
+            Passes("performance.zone-over",p);
+            Passes("performance.heavy-mesh",p);
         }
         {
             Fails("info.summary",good,"release","info");

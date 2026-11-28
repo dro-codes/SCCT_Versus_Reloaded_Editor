@@ -1,4 +1,5 @@
-// Native reads for the Render Budget window (RenderBudgetModel.h).
+// Native reads for the Render Budget window (RenderBudgetModel.h), and the
+// zone lookup the Light and Shadow Map's lightshadow.scan shares with it.
 // Included after LightingBudgetNative.inl, whose actor offsets and zone
 // names it shares.
 namespace
@@ -236,4 +237,28 @@ Json RenderBudgetView()
         return {{"camera",{{"position",position},{"rotation",rotation},{"fov",fov},{"aspect",aspect},{"name",NameOf(camera)}}},
                 {"drawn",drawn},{"repainted",repainted},{"bsp",bsp},{"portals",portals},{"generation",MapGeneration()}};
     }
+}
+std::vector<int> PointZones(const std::vector<Vector>& points,std::map<int,std::string>& names)
+{
+    auto model=BudgetModel();
+    // The nodes as RenderBudgetView reads them, kept as the walk needs them.
+    std::vector<RenderBudget::BspNode> nodes;
+    const auto read=Array(model+kModelNodes,kNodeStrideRB);
+    nodes.reserve(read.size());
+    for(auto node:read)
+    {
+        const auto plane=Read<std::array<float,4>>(node);
+        RenderBudget::BspNode walk;
+        walk.plane={{plane[0],plane[1],plane[2]},plane[3]};
+        walk.back=Read<int>(node+kNodeBack);walk.front=Read<int>(node+kNodeFront);
+        walk.zone[0]=Read<unsigned char>(node+kNodeZones);walk.zone[1]=Read<unsigned char>(node+kNodeZones+1);
+        nodes.push_back(walk);
+    }
+    names.clear();
+    const int numZones=std::clamp(Read<int>(model+kModelNumZones),0,64);
+    for(int zone=0;zone<numZones;++zone)names[zone]=BudgetZoneName(Read<Address>(model+kModelZones+zone*0x10),zone);
+    std::vector<int> zones;
+    zones.reserve(points.size());
+    for(const auto& p:points)zones.push_back(RenderBudget::PointZone(nodes,{p[0],p[1],p[2]}));
+    return zones;
 }

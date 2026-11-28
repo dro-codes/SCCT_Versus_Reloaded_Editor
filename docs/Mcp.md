@@ -323,7 +323,7 @@ checked in full, with the JSON pointer of any problem.
 
 | Tool | Purpose and main arguments |
 | --- | --- |
-| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges` or `spec`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema`; `assets` takes `kind` and `query`; `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. Read-only. |
+| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges` or `spec`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema`; `assets` takes `kind` and `query`; `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. `stealth`, `reachability` and `performance` are the editor's measurements (`zone`, `box`, `team`, `camera`, `options`, `limit`); see [Analysis](#analysis). Read-only. |
 | `view_screenshot` | A PNG of a viewport: `viewport` (`perspective` or `top`), `maxEdge` (64-2048, default 1024), `camera {location, rotation}`, `frame` (actors), or `preset`: `overview`, `spawn:spy`, `spawn:merc`, `objective:<name>`. The camera is put back afterwards. |
 | `plan_render` | A top-down plan PNG, north up, of a `spec` or `path` (a `.level.json`, or `scct://examples/<name>`; offline) or of the live map (neither): pieces, brushes, spawns in team colours, objectives, cameras, security, lights, Event links and zones. `maxEdge`, `options` (`storey`, `labels`, `grid`, `legend`, `actorLabels`, `cones`, `title`). |
 
@@ -331,7 +331,7 @@ checked in full, with the JSON pointer of any problem.
 
 | Tool | Purpose and main arguments |
 | --- | --- |
-| `map_validate` | Checks the open map, or a `spec` or `path` offline, against the wiki. `profile` (`draft` or `release`), `include` (groups), `rules` (ids or prefixes), `modes`, `release`, `trace`, `info`, `limit`. See [Validation](#validation). Read-only. |
+| `map_validate` | Checks the open map, or a `spec` or `path` offline, against the wiki. `profile` (`draft` or `release`), `include` (groups; `stealth` and `performance` only when named), `rules` (ids or prefixes), `modes`, `release`, `trace`, `info`, `limit`. See [Validation](#validation). Read-only. |
 
 ### Spec
 
@@ -504,7 +504,7 @@ enforces whatever the client asks:
 
 | Policy | Ops |
 | --- | --- |
-| Read | `editor.state`, `log.tail`, `approval.status`, `blob.read`, `blob.free`, `actors`, `actors.query`, `map`, `map.file`, `settings.inspect`, `authoring.mapid`, `authoring.schema`, `authoring.export`, `authoring.preview`, `assets.search`, `view.screenshot`, `view.capture`, `view.restore`, `mapcheck.run`, `lighting.budget`, `scene.trace`, `ge.list`, `object.inspect`, `mapsettings.get`, `mcp.sidecar.get`, `props.copy`, `design.pieces`, `design.scene`, `design.grid`, `design.view`, `design.bspowners`, `design.builds`, `design.spawns`, `design.clearances`, `placement.selection`, `security.actors`, `light.list`, `objective.actors`, `stage.actors`, `stage.read`, `stage.preview`, `optimise.report`, `magic.classes`, `magic.assets`, `magic.inspect`, `magic.json.export`, `camera.snapshot`, `brush.visibility`, `usages`, `connections`, `surface.brushes`, `mesh.bounds`, `brush.snap.bounds`, `vertex.selection`, `stairs.state`, `tag.preview`, `assembly.capture`, `emitterlib.list`, `emitterlib.packs`, `emitterlib.cache`, `emitterlib.problems`, `emitterlib.categories`, `emitterlib.selected`, `emitterlib.capture`, `skins.settings`, `objectiveplayers.state`, `conveyor.state`, `mover.selected`, `mover.state`, `mover.outline`, `mover.candidates`, `prefab.counts`, `prefab.instances`, `prefab.selectinstance`, `prefab.selectall`, `objimport.preview` |
+| Read | `editor.state`, `log.tail`, `approval.status`, `blob.read`, `blob.free`, `actors`, `actors.query`, `map`, `map.file`, `settings.inspect`, `authoring.mapid`, `authoring.schema`, `authoring.export`, `authoring.preview`, `assets.search`, `view.screenshot`, `view.capture`, `view.restore`, `mapcheck.run`, `lighting.budget`, `scene.trace`, `ge.list`, `object.inspect`, `mapsettings.get`, `mcp.sidecar.get`, `props.copy`, `design.pieces`, `design.scene`, `design.grid`, `design.view`, `design.bspowners`, `design.builds`, `design.spawns`, `design.clearances`, `placement.selection`, `security.actors`, `light.list`, `objective.actors`, `stage.actors`, `stage.read`, `stage.preview`, `optimise.report`, `magic.classes`, `magic.assets`, `magic.inspect`, `magic.json.export`, `camera.snapshot`, `brush.visibility`, `usages`, `connections`, `surface.brushes`, `mesh.bounds`, `brush.snap.bounds`, `vertex.selection`, `stairs.state`, `tag.preview`, `assembly.capture`, `emitterlib.list`, `emitterlib.packs`, `emitterlib.cache`, `emitterlib.problems`, `emitterlib.categories`, `emitterlib.selected`, `emitterlib.capture`, `skins.settings`, `objectiveplayers.state`, `conveyor.state`, `mover.selected`, `mover.state`, `mover.outline`, `mover.candidates`, `prefab.counts`, `prefab.instances`, `prefab.selectinstance`, `prefab.selectall`, `objimport.preview`, `lightshadow.scan`, `reach.run`, `reach.status`, `reach.cells`, `renderbudget.scan` |
 | Undoable | `mcp.plan`, `undo.call`, `undo.steps`, `redo.steps`, `authoring.apply`, `select`, `design.block`, `design.blockbatch`, `design.align`, `design.layer`, `design.polyflags`, `design.repairflags`, `design.sendtolast`, `design.flags`, `design.group`, `design.translate`, `design.lift`, `design.tempstart`, `design.register`, `design.unregister`, `mcp.sidecar.set`, `placement.drop`, `placement.move`, `placement.turn`, `placement.copy`, `props.paste`, `start.create`, `alarm.locks`, `security.create`, `security.sensor`, `security.link`, `security.outputs`, `security.unlink`, `security.delete`, `security.move`, `stage.apply`, `objectiveplayers.set`, `objectiveplayers.playlevel`, `objectiveplayers.targets`, `conveyor.add`, `conveyor.sync`, `camera.order`, `camera.add`, `magic.component`, `magic.key`, `magic.json.import`, `magic.edit`, `magic.create`, `magic.link`, `objective.add`, `replace`, `tag.rename`, `assembly.place`, `emitterlib.place`, `brush.visibility.set`, `builder.fit`, `builder.fit.brush`, `vertex.portal`, `vertex.snap`, `brush.snap`, `stairs.smooth`, `stairs.remove`, `settings.edit`, `ge.add`, `surface.texture`, `ge.delete`, `mover.path`, `mover.settings`, `mover.wire`, `prefab.place`, `prefab.update`, `prefab.break` |
 | File | `map.new`, `map.open`, `map.save`, `map.recover`, `asset.texture`, `asset.mesh`, `package.save`, `object.set`, `interface.texture`, `minimap.apply`, `uas.build`, `mapsettings.set`, `optimise.release`, `conveyor.prepare`, `emitterlib.save`, `emitterlib.delete`, `emitterlib.update`, `objimport.import`, `prefab.save` |
 | Build | `design.build`, `build.all` |
@@ -570,6 +570,16 @@ Arguments of the ops made for the MCP server (the others take the shapes
 - `view.screenshot {viewport, maxEdge, camera, frame}`: `{png, width,
   height}`; `mapcheck.run {}`: `{rows:[{severity, group, check, message,
   actors, surfaces}], summary}`; `lighting.budget {}`.
+- `lightshadow.scan {zone, box, maxPatches, regions, thresholds
+  {hiddenBelow, exposedFrom}, patchSize, source, points [{id, at, radius}],
+  routes [{id, from, to, width}]}`: `{settings, patches, truncated, area,
+  percent, unbaked, zones, regions {exposed, hidden}, near, routes, samples,
+  notes}`. `reach.run {team}`, `reach.status {}`: `{run, status, done,
+  stale, teams {spy, merc: {cells, area}}, cells, unreachable, pickups,
+  starts, notes}`; `reach.cells {team, box, max}`: `{total, area, cells:
+  [{at, teams}], truncated}`. `renderbudget.scan {zone, camera, top}`:
+  `{guidelines, map, zones, zonesOver, hotspots, meshes, view}`. See
+  [Analysis](#analysis).
 - `asset.texture {file, package, group, name, format, mips, masked,
   alphaTexture, lodSet}`, `asset.mesh {file (.ase), package, group, name,
   collision}`, `package.save {package, overwrite}`,
@@ -895,7 +905,10 @@ its wiki page and what it checks.
 stricter: fewer than 3 starts a team, missing Map Settings and interface
 textures, isolated rooms and objectives the spies cannot reach become errors.
 
-**Groups.** `include` runs only some, and makes only their editor calls:
+**Groups.** `include` runs only some, and makes only their editor calls.
+Without `include` every group runs but `stealth` and `performance`, which
+the editor measures over the whole map ([Analysis](#analysis)) and which
+run only when named:
 
 | Group | What it covers |
 | --- | --- |
@@ -905,6 +918,8 @@ textures, isolated rooms and objectives the spies cannot reach become errors.
 | `mapcheck` | RE+'s **Build > Map Check**: zone leaks, starts in the void, floating meshes. |
 | `lighting` | The Lighting Budget. |
 | `release` | Map Settings, the `<Map>-i` interface textures, file and package names, the `.uas`. |
+| `stealth` | The Light and Shadow Map at each objective device and on the straight line to it from the nearest spy start: an objective with no hidden floor within 1024 units, that line or a zone at least 60% exposed, floor with no baked lighting. Cites the wiki's lighting page. |
+| `performance` | The Render Budget: zones over the densest zone of any shipped Versus map, meshes heavier than any it places. RE+ guidelines: the findings carry `basis: "RE+ guideline"`. |
 
 **Findings.** Each has `severity` (error, warning or info), `rule`,
 `wikiPage` (read it as `scct://wiki/<page>`), `message`, `actors` (paths, or
@@ -920,6 +935,42 @@ GEs, so heights and clearances are checked for real.
 
 `level_spec_validate` and `level_build` run the same rules on the compiled spec
 before anything reaches the editor.
+
+## Analysis
+
+Three of RE+'s analyses are measurements an agent can ask for without
+opening their windows or overlays, through `map_query` and the bridge ops
+behind it. The server passes the editor's numbers on and does not interpret
+them, as it does not interpret pictures. Each reply caps its lists and says
+when one was cut; the editor is a 32-bit process.
+
+- **Stealth** (`map_query what:"stealth"`, `lightshadow.scan`): the Light and
+  Shadow Map's estimate of how lit each patch of walkable floor is at a spy's
+  chest height (baked lighting and in-game lights, blocked by BSP and static
+  meshes), banded hidden, partly visible and exposed by the user's
+  `[LightShadowMap]` thresholds or the request's. It returns square units and
+  shares per band for the map and per zone, the largest exposed and hidden
+  regions, and patch samples when asked. The overlay's patches are reused when
+  they are current; otherwise the op samples on its own (a `box` samples only
+  the floor it reaches) and leaves the overlay and the viewports as they were.
+  Sampling stops at 200,000 patches (`truncated`).
+- **Reachability** (`map_query what:"reachability"`, `reach.run`,
+  `reach.status`, `reach.cells`): where each team walks from its starts. The
+  fill runs in the editor's UI-thread timer a slice at a time, as the menu's
+  does, so a bridge call never sees a step half taken. `reach.run` starts a
+  run (or reuses the one going on, or a result for the map as it is) and
+  returns at once; `map_query` says how far it has got and suggests calling
+  again. Opening another map stops a run; a result whose map changed since is
+  reported `stale` and run again. When done: cells and area per team, the
+  objectives, pickups and starts out of reach.
+- **Performance** (`map_query what:"performance"`, `renderbudget.scan`): the
+  Render Budget's counts per zone against the densest zone of any shipped
+  Versus map (an RE+ guideline), the hotspots with their actors, and meshes by
+  cost; `camera` adds what the perspective camera draws, which repaints that
+  viewport once.
+
+`map_validate include:["stealth"]` and `include:["performance"]` turn these
+into findings (see [Validation](#validation)).
 
 ## Limits and safety
 
@@ -1007,6 +1058,12 @@ what follows as the current state, not a promise:
 - **Recovery.** `map_recover` and `map_query what:"recovery"` are tested
   against a stubbed editor and a Recovery.txt in the editor's format; the
   `map.recover` op has not yet run a recovery in a real editor over the pipe.
+- **Analysis.** `lightshadow.scan`, the `reach.*` ops and `renderbudget.scan`
+  are tested through their model (`McpAnalysisModel.h`) and a stubbed editor;
+  their native reads are the tools' own, but the ops have not yet run in a
+  real editor over the pipe, so sampling times and memory on a big map are
+  not measured. The stealth route is the straight line from the spy start,
+  not the way spies walk.
 - **Restarting the editor.** `editor_restart` needs the editor to close without
   a question; if one appears (for example about unsaved changes), answer it,
   or restart the editor yourself when told.

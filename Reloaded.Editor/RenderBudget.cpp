@@ -5,6 +5,7 @@
 #include "WindowPlacement.h"
 #include "Appearance.h"
 #include "RenderBudgetModel.h"
+#include "McpAnalysisModel.h"
 #include "BudgetWindow.h"
 #include "WorkflowEditor.h"
 #include "logger.h"
@@ -280,12 +281,12 @@ void Refresh()
     if (IsWindow(budget.window)) Fill();
 }
 
-void MeasureView()
+// What renders from the perspective viewport's camera, into a measured
+// snapshot: the zones through the portals and the actors the engine drew on
+// a fresh repaint of that viewport. Returns the camera {name, position,
+// rotation, fov, repainted}.
+Workflow::Json ViewOf(Snapshot& snapshot)
 {
-    // Meshes moved or added since the last measure change the totals; camera
-    // moves do not, so they reuse them.
-    if (!budget.measured || budget.snapshot.generation != Workflow::Editor::MapGeneration()
-        || budget.snapshot.revision != Workflow::Editor::ContentRevision()) Refresh();
     const auto json = Workflow::Editor::RenderBudgetView();
     std::vector<BspNode> nodes;
     for (const auto& row : json.at("bsp"))
@@ -319,11 +320,10 @@ void MeasureView()
     const auto visibility = VisibleZones(camera, cameraZone, portals);
     // The engine's drawn actors, by path, as indices into the scene.
     std::map<std::string, int> byPath;
-    for (int i = 0; i < static_cast<int>(budget.snapshot.paths.size()); ++i) byPath[Workflow::Fold(budget.snapshot.paths[i])] = i;
+    for (int i = 0; i < static_cast<int>(snapshot.paths.size()); ++i) byPath[Workflow::Fold(snapshot.paths[i])] = i;
     std::vector<int> drawn;
     for (const auto& path : json.at("drawn"))
         if (auto found = byPath.find(Workflow::Fold(path.get<std::string>())); found != byPath.end()) drawn.push_back(found->second);
-    auto& snapshot = budget.snapshot;
     snapshot.view = AnalyseView(snapshot.scene, visibility, drawn);
     snapshot.hasView = true;
     snapshot.cameraName = c.at("name").get<std::string>();
@@ -333,6 +333,16 @@ void MeasureView()
                 + std::to_string(portals.size()) + " portal polygons, zones through portals " + std::to_string(visibility.zones.size())
                 + ", engine drew " + std::to_string(drawn.size()) + " actors" + (json.at("repainted").get<bool>() ? "" : " (repaint faulted)")
                 + "; view zones " + zones + "; " + std::to_string(snapshot.view.totals.Triangles()) + " triangles");
+    return {{"name", snapshot.cameraName}, {"position", c.at("position")}, {"rotation", c.at("rotation")}, {"fov", c.at("fov")}, {"repainted", json.at("repainted")}};
+}
+
+void MeasureView()
+{
+    // Meshes moved or added since the last measure change the totals; camera
+    // moves do not, so they reuse them.
+    if (!budget.measured || budget.snapshot.generation != Workflow::Editor::MapGeneration()
+        || budget.snapshot.revision != Workflow::Editor::ContentRevision()) Refresh();
+    ViewOf(budget.snapshot);
     if (IsWindow(budget.window))
     {
         Fill();
@@ -578,5 +588,17 @@ bool HandleCommand(UINT command)
         else MessageBoxA(GetActiveWindow(), e.what(), kTitle, MB_OK | MB_ICONINFORMATION);
     }
     return true;
+}
+
+Workflow::Json Scan(const Workflow::Json& request, bool view)
+{
+    const auto r = Mcp::Analysis::ReadBudget(request);
+    // Measured afresh into a snapshot of its own: the window keeps the one it shows.
+    auto snapshot = Measure(LoadGuidelines());
+    Workflow::Json camera;
+    if (view) camera = ViewOf(snapshot);
+    auto out = Mcp::Analysis::BudgetJson(snapshot.scene, snapshot.report, snapshot.paths, r, view ? &snapshot.view : nullptr, camera);
+    out["generation"] = snapshot.generation;
+    return out;
 }
 }

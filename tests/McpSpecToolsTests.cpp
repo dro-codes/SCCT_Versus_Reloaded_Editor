@@ -4,7 +4,9 @@
 // against stand-in results, optional steps allowed to fail, and the sidecar
 // kept, so a build and the intent tools after it see what an editor would
 // show them. map_validate (ValidateTools.cpp) shares the compiler for its
-// offline path, so its output schema and offline fixes are checked here too.
+// offline path, so its output schema and offline fixes are checked here too,
+// and its stealth and performance groups against the editor's analysis
+// replies as Reloaded.Editor/McpAnalysisModel.h writes them.
 // Run from the repository root:
 //   g++ -std=c++20 -Wall -Wextra -Wshadow -Werror -O1 tests/McpSpecToolsTests.cpp Reloaded.Editor.Mcp/Tools/SpecTools.cpp
 //       Reloaded.Editor.Mcp/Tools/IntentTools.cpp Reloaded.Editor.Mcp/Tools/ValidateTools.cpp Reloaded.Editor/WorkflowModel.cpp
@@ -13,6 +15,7 @@
 #include "../Reloaded.Editor.Mcp/McpProtocolModel.h"
 #include "../Reloaded.Editor.Mcp/Tools/Common.h"
 #include "../Reloaded.Editor.Mcp/LevelSpecModel.h"
+#include "../Reloaded.Editor/McpAnalysisModel.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -659,6 +662,73 @@ void PreviewSpecFile()
           "the oldest saved specs are deleted: "+std::to_string(kept)+" kept");
 }
 
+// map_validate's stealth and performance groups: run only when include names
+// them, probed at the objectives and on the way to them from the spy starts,
+// and turned into findings from what the editor measured.
+void AnalysisGroups()
+{
+    namespace A=Mcp::Analysis;
+    Harness h;
+    RegisterValidateTools(h.registry);
+    h.editor.state["mapFile"]="C:/Game/Packages/MapsEd/TestD.sdc";
+    h.editor.fake.Clear("actors.query");
+    const std::string terminal="MyLevel.SComputerObjectiveTrigger0";
+    h.editor.fake.On("actors.query",Json{{"actors",Json::array({{{"path","MyLevel.PlayerStart0"},{"class","Engine.PlayerStart"},{"position",{0,0,48}},{"values",{{"TeamNumber","0"}}}},
+                                                                 {{"path",terminal},{"class","SBase.SComputerObjectiveTrigger"},{"position",{0,2000,78}},{"values",Json::object()}}})},{"total",2}});
+    // A lit hall, two patches wide, from the spy start to the terminal.
+    std::vector<LightShadow::Cell> cells;
+    for(int y=0;y<2048;y+=64)
+        for(double x:{-32.0,32.0}){LightShadow::Cell c;c.at={x,y+32.0,0};c.value=c.baked=150;cells.push_back(c);}
+    h.editor.fake.On("lightshadow.scan",[&](const Json& args,const CallOptions&)
+    {
+        LightShadow::Settings settings;settings.cell=64;
+        auto banded=cells;
+        const auto request=A::ReadScan(args,settings);
+        LightShadow::ApplyBands(banded,request.settings);
+        return A::ScanJson(banded,std::vector<int>(banded.size(),1),{{1,"Hall"}},request,false);
+    });
+    RenderBudget::Scene scene;
+    scene.zoneNames={{1,"Hall"}};
+    std::vector<std::string> paths;
+    for(int i=0;i<3;++i)
+    {
+        RenderBudget::Item item;item.name="Statue"+std::to_string(i);item.zone=1;item.kind=RenderBudget::Kind::StaticMesh;item.drawn=true;item.triangles=9000;item.mesh="Pkg.Statue";
+        scene.items.push_back(item);paths.push_back("MyLevel.Statue"+std::to_string(i));
+    }
+    RenderBudget::Guidelines guide;guide.perZone[RenderBudget::Triangles]=20000;
+    const auto report=RenderBudget::Analyse(scene,guide);
+    h.editor.fake.On("renderbudget.scan",[&](const Json& args,const CallOptions&){return A::BudgetJson(scene,report,paths,A::ReadBudget(args));});
+
+    const auto plain=h.Ok("map_validate",{{"include",{"wiki","lighting"}}});
+    Check(h.editor.fake.Count("lightshadow.scan")==0 && h.editor.fake.Count("renderbudget.scan")==0,"the measurements run only when include names them");
+    h.Ok("map_validate",Json::object());
+    Check(h.editor.fake.Count("lightshadow.scan")==0 && h.editor.fake.Count("renderbudget.scan")==0,"not by default either");
+
+    const auto checked=h.Ok("map_validate",{{"include",{"stealth","performance"}}});
+    const auto* scanned=h.editor.fake.Last("lightshadow.scan");
+    Check(scanned->args.at("points").size()==1 && scanned->args.at("points")[0].at("id")==terminal && scanned->args.at("routes")[0].at("from")==Json::array({0,0,48}) &&
+          scanned->args.at("regions")==0,"probes at the terminal and on the way from the spy start");
+    std::map<std::string,Json> found;
+    for(const auto& f:checked.structured.at("findings"))found[f.at("rule").get<std::string>()]=f;
+    Check(found.count("stealth.objective-exposed") && found.at("stealth.objective-exposed").at("severity")=="warning" && found.at("stealth.objective-exposed").at("wikiPage")=="lighting" &&
+          found.at("stealth.objective-exposed").at("actors")[0]==terminal,"the terminal has no dark approach");
+    Check(found.count("stealth.route-exposed") && found.at("stealth.route-exposed").at("message").get<std::string>().find("100.0% exposed")!=std::string::npos,"the way there is exposed");
+    Check(found.count("stealth.exposed-zone") && found.at("stealth.exposed-zone").at("message").get<std::string>().find("Hall:")==0,"so is the hall");
+    Check(found.count("performance.zone-over") && found.at("performance.zone-over").at("basis")=="RE+ guideline" && found.at("performance.zone-over").at("actors").size()==3,
+          "the hall is over the Render Budget's guideline, an RE+ guideline");
+    Check(found.count("performance.heavy-mesh") && !found.at("stealth.route-exposed").contains("basis"),"and its statues are heavy");
+    for(const auto& [rule,f]:found)Check(rule.rfind("stealth.",0)==0 || rule.rfind("performance.",0)==0,"only the groups asked for: "+rule);
+    const auto& sources=checked.structured.at("sources");
+    Check(sources.at("stealth").get<std::string>().find("1 objective and 1 route measured")!=std::string::npos && sources.at("performance").get<std::string>().find("1 over")!=std::string::npos,
+          "sources say what was measured");
+
+    const auto budgets=h.editor.fake.Count("renderbudget.scan"),scans=h.editor.fake.Count("lightshadow.scan");
+    h.Ok("map_validate",{{"include",{"stealth"}}});
+    Check(h.editor.fake.Count("renderbudget.scan")==budgets && h.editor.fake.Count("lightshadow.scan")==scans+1,"stealth alone does not measure the Render Budget");
+    const auto offline=h.Ok("map_validate",{{"spec",Example("versus-starter")},{"include",{"stealth"}}});
+    Check(offline.structured.at("sources").at("stealth").get<std::string>().find("open map")!=std::string::npos,"a spec has nothing to measure");
+}
+
 int main()
 {
     try
@@ -675,6 +745,7 @@ int main()
         OutputSchemas();
         OfflineFixes();
         PreviewSpecFile();
+        AnalysisGroups();
     }
     catch(const std::exception& e){std::cerr<<"McpSpecToolsTests failed: "<<e.what()<<"\n";return 1;}
     std::cout<<"McpSpecToolsTests passed\n";

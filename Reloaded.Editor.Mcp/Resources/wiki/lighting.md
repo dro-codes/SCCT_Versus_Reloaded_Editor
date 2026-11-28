@@ -175,5 +175,6 @@ Caveats:
 Inspection:
 - `map_query what:"lights"` lists the lights.
 - `map_validate` folds in the RE+ lighting budget.
+- `map_query what:"stealth"` measures where the walkable floor is hidden, partly visible or exposed at a spy's chest height (RE+'s Light and Shadow Map: baked lighting and in-game lights, an estimate, not the game's own visibility formula); `map_validate include:["stealth"]` turns it into findings: an objective with no dark approach, the way from the spy starts mostly exposed, a zone with little cover.
 
-- Rules: `lighting.static-effect`, `lighting.echelon-normal`, `lighting.budget`, `lighting.guideline`
+- Rules: `lighting.static-effect`, `lighting.echelon-normal`, `lighting.budget`, `lighting.guideline`, `stealth.objective-exposed`, `stealth.route-exposed`, `stealth.exposed-zone`, `stealth.unbaked`

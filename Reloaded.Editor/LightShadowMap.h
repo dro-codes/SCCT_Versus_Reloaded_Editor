@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "WorkflowModel.h"
 #include <cstdint>
 #include <vector>
 
@@ -25,4 +26,11 @@ namespace LightShadowMap
     const std::vector<LightShadow::Cell>& Patches();
     int PatchSize();
     void SetPlanLayer(bool on);
+    // lightshadow.scan (McpLifecycle.cpp; McpAnalysisModel.h reads the
+    // request and writes the reply): the overlay's patches when they are of
+    // the map as it is now and sampled the same way, else a sample of its
+    // own (of only the floors a box reaches, when it gives one), banded by
+    // the request's thresholds, each in its zone. The window need not be
+    // open; the overlay's patches and the viewports stay as they were.
+    Workflow::Json Scan(const Workflow::Json& request);
 }
