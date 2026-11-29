@@ -3736,7 +3736,7 @@ namespace Mcp::Spec
             {
                 const Json record{{"command", old.at("command")}, {"points", old.at("points")}};
                 if (std::none_of(now.ges.begin(), now.ges.end(), [&](const Json& g) { return Json{{"command", g.at("command")}, {"points", g.at("points")}} == record; }))
-                    out.diagnostics.push_back({"warning", "incremental.ge", "/ges", "A " + old.at("kind").get<std::string>() + " GE the spec no longer has stays in the map: the bridge cannot delete GEs. Delete it in GE mode.", "geometric-events"});
+                    out.diagnostics.push_back({"warning", "incremental.ge", "/ges", "A " + old.at("kind").get<std::string>() + " GE the spec no longer has stays in the map: level_build never deletes a GE. Ask the user to select it in GE mode, then run workflow_request ge.delete, comparing map_query what:\"ges\" before and after.", "geometric-events"});
             }
         if (!now.settings.empty() && (!incremental || now.settings != before.settings))
         {

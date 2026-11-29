@@ -934,6 +934,37 @@ void RunWorkflowTests(HMODULE editorDll, const char* destination, bool restart=f
                 require(McpPipe::Ok(ladder) && command.is_string() && command.get<std::string>().rfind("GE ADD LADDER X1=",0)==0,"ge.add runs GE ADD LADDER with its points");
                 Record("mcp_ge_add_undo",pick(ladder,"/undo").dump().c_str()); // spike S1: whether GE ADD makes an Undo step
             }
+            // Spike S1, opt-in (-McpGeUndo): ge.scan reads the map's GEs from its
+            // export, ge.add makes a ledge, and the editor's own TRANSACTION UNDO
+            // is tried on it. Only the scan finding the new ledge is required:
+            // whether Undo takes a GE back is what the spike finds out, so the
+            // counts, the export's cost and the answer are recorded.
+            if(GetPrivateProfileIntA("test","mcp_ge_undo",0,(directory/"native_recovery_test.ini").string().c_str()))
+            {
+                auto scan=[&]{return run("ge.scan",{{"max",5000}},J::object(),600000);};
+                auto has=[](const J& result,const std::string& hash)
+                {
+                    for(const auto& ge:result.value("ges",J::array()))if(ge.value("hash",std::string())==hash)return true;
+                    return false;
+                };
+                auto total=[](const J& result){return result.value("total",0);};
+                const auto before=scan();
+                const auto ledge=run("ge.add",{{"command","LG"},{"points",J::array({J::array({-1536,-1536,208}),J::array({-1280,-1536,208})})}},{{"label","probe ledge"}});
+                Record("mcp_ge_add_ledge",ledge.value("command",std::string()).c_str());
+                const auto after=scan();
+                std::string hash;
+                for(const auto& ge:after.value("ges",J::array()))
+                    if(ge.value("kind",std::string())=="LG" && !has(before,ge.value("hash",std::string())))hash=ge.value("hash",std::string());
+                Exec("TRANSACTION UNDO");
+                const auto undone=scan();
+                const std::string counts="before "+std::to_string(total(before))+", after ge.add "+std::to_string(total(after))+", after TRANSACTION UNDO "+std::to_string(total(undone))+
+                    "; the ledge "+(hash.empty()?std::string("was not found"):has(undone,hash)?std::string("stayed after Undo"):std::string("went with Undo"))+
+                    "; export ms "+pick(before,"/timing/exportMs").dump()+", "+pick(after,"/timing/exportMs").dump()+", "+pick(undone,"/timing/exportMs").dump()+
+                    "; export bytes "+pick(after,"/timing/exportBytes").dump();
+                Record("mcp_ge_undo",counts.c_str());
+                Record("mcp_ge_scan_sample",after.value("ges",J::array()).dump().substr(0,2000).c_str());
+                require(total(after)==total(before)+1 && !hash.empty(),"ge.scan finds the GE ge.add made in the map export");
+            }
 
             // A screenshot: the viewport must be visible, which the probe's editor is not.
             {
@@ -947,6 +978,11 @@ void RunWorkflowTests(HMODULE editorDll, const char* destination, bool restart=f
                 const bool decoded=WorkflowProbe::PngSize(png,width,height);
                 if(decoded)std::ofstream(directory/"mcp_screenshot.png",std::ios::binary)<<png;
                 require(decoded && pick(shot,"/result/width")==width && pick(shot,"/result/height")==height && (std::max)(width,height)>256,"view.screenshot returns a PNG of the perspective view over 256 pixels");
+                // The camera it was shot from, which view_screenshot's GE overlay projects with.
+                const auto camera=pick(shot,"/result/camera");
+                Record("mcp_screenshot_camera",camera.dump().c_str());
+                require(pick(camera,"/location").size()==3 && pick(camera,"/rotation").size()==3 && pick(camera,"/mode").is_number() && pick(camera,"/FovAngle").is_number(),
+                    "view.screenshot names the camera it was shot from: location, rotation, mode and FovAngle");
             }
 
             // A blob over 8 MiB: authoring.export of a map made big enough, read back in pieces.

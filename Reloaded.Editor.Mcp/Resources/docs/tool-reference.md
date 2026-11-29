@@ -120,12 +120,33 @@ Zones and volumes change brushes, so the geometry is rebuilt (build auto).
 
 Geometric events, the ledges, pipes and wires players climb (`scct://wiki/geometric-events`).
 
-- `ges [{id, kind: ledge|hoh|pipe|ladder|zipline|fence|pole, points}]`: each runs the editor's GE ADD (ledge LG, hoh HOH, pipe PIPE, ladder LADDER, zipline ZL, fence FENCE, pole POLE). Two points along the edge for ledge, hoh, zipline, fence and pole; three for pipe and ladder: bottom, top, then the side the player climbs from. Pipes and ladders are put low end first with the side point at that height, as the game needs. New GEs are added to the spec's list (one with an id updates that GE). The bridge cannot delete GEs: one taken out of the spec stays in the map until it is deleted in GE mode.
+- `ges [{id, kind: ledge|hoh|pipe|ladder|zipline|fence|pole, points}]`: each runs the editor's GE ADD (ledge LG, hoh HOH, pipe PIPE, ladder LADDER, zipline ZL, fence FENCE, pole POLE). Two points along the edge for ledge, hoh, zipline, fence and pole; three for pipe and ladder: bottom, top, then the side the player climbs from. Pipes and ladders are put low end first with the side point at that height, as the game needs. New GEs are added to the spec's list (one with an id updates that GE). Neither this tool nor `level_build` ever deletes a GE: one taken out of the spec stays in the map (an `incremental.ge` warning says so). See [Deleting a GE](#deleting-a-ge).
 - `geTriggers [{id, toggle, geMask, at}]`: SGETriggers that switch GE groups; the starting mask is `map_settings level.geActivationMask`. GE IDs are set by hand in the editor (Set GE ID).
 
 The wiki's measurements are checked (`validation`): ledge grab 208-320 standing, 448 running, 512 co-op, obstacles 115, pull-up 64, a ledge at least 32 long; fences 88-128 high (96 best) with a bClimbable texture; hand-over-hand 216 clearance; ladders an even number of bars, at least 8 (32 units a bar); ziplines at most 384 up with 198 clearance; pipes and ladders from the low end. `map_validate` measures them again on the built map.
 
-Called with no `ges`, `geTriggers` or `remove`, it only lists the GEs: those Map Design or this server added (`ge.list`; the editor keeps no list of others) and the spec's. After a change the result has `geList` too.
+Called with no `ges`, `geTriggers` or `remove`, it only lists the GEs: `listed`, every GE in the map as `map_query what:"ges"` reads it (below), and `spec`, the stored spec's, each with `inMap` (the `index` of the live GE it matches, or false when the map has none). After a change the result has `geList` (the first 200 live GEs) too.
+
+## Reading the map's GEs
+
+The editor keeps no list of its geometric events that RE+ can read, so the bridge op `ge.scan` has the editor write a MAP EXPORT to a temporary file (deleted afterwards) and reads its `Begin GE` blocks a line at a time: every GE of the map, stock and placed by hand. The export is the cost (seconds on a large map; `timing.exportMs` says how long it took), so read once and reuse the result.
+
+- `map_query what:"ges"` takes `box {min, max}` (a GE with a point inside, or its line through it), `kinds` (LG, HOH, PIPE, LADDER, ZL, FENCE, POLE, or ledge, hoh, pipe, ladder, zipline, fence, pole) and `limit` (default 500, at most 5000). It returns `ges [{index, kind, points, hash, raw, params?, design?}]`, `total` (every GE in the map), `matched` (after box and kinds), `returned`, `truncated` and `counts` by kind. `index` is the GE's place in the export: adding or deleting a GE moves the ones after it, so it is not an ID. `hash` (the kind and the points to a thousandth of a unit) names the same GE in every read. `points` are as the export has them, `[[x, y, z], ...]`, what `geometric_events` takes. A GE that Map Design placed carries `design {kind, members}` (its record and marker brushes); with no box or kinds, `designRecords.missing` lists records whose GE is no longer in the map.
+- An editor older than `ge.scan` answers with Map Design's records only (`source: "ge.list"`, `partial: true`).
+- `map_validate` measures every GE `ge.scan` finds (stock ones too) with the `ge.*` rules; `sources.ges` says how many and which kinds it could not measure.
+- `plan_render` of the live map draws every GE as a purple line (`ges.drawn`).
+- `view_screenshot overlay:["ges"]` draws every GE onto the screenshot: its line in the kind's colour (ledge yellow, hoh orange, pipe cyan, ladder green, zipline magenta, fence red, pole blue; a pipe's or ladder's foot joined to its side point) with a label `<kind> <index>`. The editor reports the camera it shot from (`camera {location, rotation, mode, FovAngle, OrthoZoom}`, also in the result), and the points are projected as the viewport draws them: perspective with FovAngle across the width, or the top view (mode 13) OrthoZoom / 15 units across. `overlay` gives `drawn`, `offscreen` and `total`; `overlayError` says why nothing was drawn (an editor that reports no camera, for one).
+
+### Deleting a GE
+
+No tool deletes a GE by itself. The bridge op `ge.delete` runs the editor's GE DELETE, which deletes whatever GEs the user has selected in the editor (GE mode): it takes no target, and the bridge can neither select a GE nor see which is selected. To delete one:
+
+1. Find it with `map_query what:"ges"` (and `view_screenshot overlay:["ges"]` to show the user where it is) and keep that result.
+2. Ask the user to select exactly that GE in GE mode, and wait until they say it is selected.
+3. Run `workflow_request` with `op: "ge.delete"`.
+4. Read `map_query what:"ges"` again and compare by `hash`: report which GEs went, and if it was not the one intended, say so.
+
+Whether the editor's Undo brings a deleted or added GE back is not confirmed yet.
 
 ## map_settings
 

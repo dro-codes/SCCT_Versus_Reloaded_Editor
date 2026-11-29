@@ -17,6 +17,7 @@
 #include "../Reloaded.Editor.Mcp/LevelSpecModel.h"
 #include "../Reloaded.Editor/McpAnalysisModel.h"
 #include "../Reloaded.Editor/McpObjectModel.h"
+#include "../Reloaded.Editor/McpGeScanModel.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -59,6 +60,8 @@ struct Editor
     FakeBridge fake;
     Json state{{"open",true},{"level",7},{"generation",2},{"revision",10},{"contentRevision",10},{"mapFile",""},{"dirty",false},{"map","unsaved:1"}};
     Json sidecar,ges=Json::array();
+    // The map's own GEs, which no tool made: ge.scan finds them in the export.
+    std::vector<std::string> stock{"GE ADD LADDER X1=800 Y1=0 Z1=0 X2=800 Y2=0 Z2=96 X3=832 Y3=0 Z3=0","GE ADD ZL X1=0 Y1=900 Z1=500 X2=1200 Y2=900 Z2=500"};
     std::vector<Json> plans;std::vector<bool> dry;
     std::set<std::string> live;
     int brushes=0,lifts=0;
@@ -72,8 +75,23 @@ struct Editor
         fake.On("mcp.sidecar.get",[this](const Json&,const CallOptions&){return Json{{"sidecar",sidecar}};});
         fake.On("authoring.schema",Json{{"classes",Json::object()}});
         fake.On("actors.query",[this](const Json& args,const CallOptions&){return Query(args);});
-        fake.On("ge.list",[this](const Json&,const CallOptions&){return Json{{"elements",ges},{"note","Only the geometric events Map Design or the bridge added are listed."}};});
+        fake.On("ge.list",Json{{"elements",Json::array()},{"note","Only the geometric events Map Design recorded are listed."}});
+        fake.On("ge.scan",[this](const Json& args,const CallOptions&){return GeScan::Scan(Export(),args);});
         fake.On("mcp.plan",[this](const Json& args,const CallOptions& options){return Run(args,options.dryRun || args.value("dryRun",false));});
+    }
+    // The map export's GE block: the stock GEs, then each ge.add made.
+    std::string Export() const
+    {
+        std::string text="Begin Map\nBegin Actor Class=LevelInfo Name=LevelInfo0\nEnd Actor\nBegin GE\n";
+        for(const auto& line:stock)text+="   "+line+"\n";
+        for(const auto& ge:ges)
+        {
+            text+="   GE ADD "+ge.at("command").get<std::string>();
+            for(size_t i=0;i<ge.at("points").size();++i)
+                for(size_t k=0;k<3;++k)text+=" "+std::string(1,"XYZ"[k])+std::to_string(i+1)+"="+std::to_string(ge.at("points")[i][k].get<double>());
+            text+="\n";
+        }
+        return text+"End GE\nEnd Map\n";
     }
     Json Query(const Json& args)
     {
@@ -589,15 +607,49 @@ void GeometricEvents()
     Harness h;
     h.Ok("level_build",{{"spec",Example("versus-starter")},{"mode","apply"}});
     const auto plans=h.editor.plans.size();
+    // With no arguments: every GE in the map (the stock ladder and zip line), none deleted.
     auto list=h.Ok("geometric_events",Json::object());
-    Check(h.editor.plans.size()==plans && h.editor.fake.Count("ge.list")==1 && list.structured.contains("listed"),"no arguments lists the GEs");
-    auto ladder=h.Ok("geometric_events",{{"ges",Json::array({{{"kind","ladder"},{"points",Json::array({Json::array({0,300,320}),Json::array({0,300,0}),Json::array({0,332,0})})}}})}});
+    const auto& listed=list.structured.at("listed");
+    Check(h.editor.plans.size()==plans && h.editor.fake.Count("ge.scan")==1 && listed.at("source")=="ge.scan" && listed.at("total")==2 && listed.at("counts").at("ZL")==1,
+          "no arguments lists every GE in the map");
+    Check(list.structured.at("summary").get<std::string>().find("The map has 2 GEs: 1 ladder (LADDER), 1 zipline (ZL)")!=std::string::npos,"and says which");
+    auto ladder=h.Ok("geometric_events",{{"ges",Json::array({{{"id","shaft"},{"kind","ladder"},{"points",Json::array({Json::array({0,300,320}),Json::array({0,300,0}),Json::array({0,332,0})})}}})}});
     const auto* step=FindStep(h.editor.LastPlan(),"ge1");
     Check(step && step->at("op")=="ge.add" && step->at("args").at("command")=="LADDER","a GE becomes GE ADD");
     Check(step->at("args").at("points")[0][2]==0,"a ladder goes low end first");
-    Check(ladder.structured.contains("geList") && ladder.structured.at("geList").at("elements").size()==1,"the result lists the GEs");
+    const auto& after=ladder.structured.at("geList");
+    Check(after.at("source")=="ge.scan" && after.at("total")==3 && after.at("ges")[2].at("kind")=="LADDER" && after.at("ges")[2].at("index")==2,"the result reads the map's GEs again, the new one last");
     h.Ok("geometric_events",{{"ges",Json::array({{{"kind","ledge"},{"points",Json::array({Json::array({-256,512,208}),Json::array({256,512,208})})}}})}});
     Check(h.editor.sidecar.at("spec").at("ges").size()==2 && FindStep(h.editor.LastPlan(),"ge1") && !FindStep(h.editor.LastPlan(),"ge2"),"GEs add up and only the new one is made");
+    // The spec's GEs say where the map has them.
+    h.editor.ges.erase(h.editor.ges.begin()); // the ladder deleted by hand in GE mode
+    list=h.Ok("geometric_events",Json::object());
+    const auto& spec=list.structured.at("spec");
+    Check(spec.size()==2 && spec[0].at("id")=="shaft" && spec[0].at("inMap")==false && spec[1].at("inMap")==2,"each spec GE names the live GE it matches, or false");
+    Check(list.structured.at("listed").at("total")==3,"the stock GEs and the ledge");
+    // Nothing here ever deletes a GE.
+    Check(h.editor.fake.Count("ge.delete")==0,"geometric_events never calls ge.delete");
+    for(const auto& plan:h.editor.plans)for(const char* section:{"pre","steps","post"})
+        if(plan.contains(section))for(const auto& s:plan.at(section))Check(s.at("op")!="ge.delete","no plan deletes a GE");
+    // A GE dropped from the spec stays, and the warning says how the user can delete it.
+    auto dropped=h.Ok("geometric_events",{{"remove",Json::array({"shaft"})},{"mode","preview"}});
+    Check(dropped.structured.dump().find("ge.delete")!=std::string::npos && dropped.structured.dump().find("select it in GE mode")!=std::string::npos,"incremental.ge says how to delete it");
+}
+
+// map_validate on the live map measures every GE ge.scan finds, stock ones too.
+void ValidateLiveGes()
+{
+    Harness h;
+    RegisterValidateTools(h.registry);
+    auto r=h.Ok("map_validate",{{"include",Json::array({"wiki"})},{"rules",Json::array({"ge"})},{"trace",false}});
+    std::set<std::string> rules;
+    for(const auto& f:r.structured.at("findings"))rules.insert(f.at("rule").get<std::string>());
+    Check(rules.count("ge.ladder-bars") && rules.count("ge.zipline-slope"),"the stock ladder's bars and the level zip line are measured");
+    Check(r.structured.at("sources").at("ges").get<std::string>().rfind("ge.scan: 2 GEs measured",0)==0,"sources says what was read");
+    h.editor.stock.push_back("GE ADD DOOR X1=0 Y1=0 Z1=0 X2=0 Y2=0 Z2=10");
+    r=h.Ok("map_validate",{{"include",Json::array({"wiki"})},{"rules",Json::array({"ge"})},{"trace",false}});
+    for(const auto& f:r.structured.at("findings"))Check(f.at("rule")!="ge.points","a kind the rules do not know is no finding");
+    Check(r.structured.at("sources").at("ges").get<std::string>().find("not measured, of kinds the rules do not know: 1 DOOR")!=std::string::npos,"and sources says it was left out");
 }
 
 // Every result keeps to its tool's outputSchema; an error carries
@@ -819,6 +871,7 @@ int main()
         FreshMap();
         MapSettingsTool();
         GeometricEvents();
+        ValidateLiveGes();
         OutputSchemas();
         OfflineFixes();
         PreviewSpecFile();

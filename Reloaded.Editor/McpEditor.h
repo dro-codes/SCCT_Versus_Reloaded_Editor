@@ -51,6 +51,8 @@ namespace Workflow::Editor
     // GE ADD for an element ("ZL", "HOH", "PIPE", "LADDER", "FENCE", "POLE",
     // "LG"), points as the Map Design element tool orders them.
     Json AddGeometricEvent(const std::string& command, const Json& points);
+    // GE DELETE: deletes the user's GE-mode selection (the bridge cannot
+    // select a GE or see which is selected).
     Json DeleteGeometricEvent();
     // brush.polygons {brush, space, max}: a brush's polygons, read without a
     // selection (McpBrushEditModel.h Describe). brush.setvertices {brush,
@@ -59,4 +61,7 @@ namespace Workflow::Editor
     // dry run, which checks and writes nothing.
     Json BrushPolygons(const Json& request);
     Json SetBrushVertices(const Json& request, bool apply);
+    // A viewport camera (LevelSnapshot::Perspective::camera) as view.screenshot
+    // reports it: {location, rotation, mode, FovAngle?, OrthoZoom?}.
+    Json ViewportCamera(uintptr_t camera);
 }

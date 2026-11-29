@@ -265,6 +265,9 @@ if errorlevel 1 goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 tests\McpObjectModelTests.cpp Reloaded.Editor\WorkflowModel.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpObjectModelTests.exe"
 if errorlevel 1 goto failed
 "%TEMP%\McpObjectModelTests.exe"
+cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 tests\McpGeScanModelTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpGeScanModelTests.exe"
+if errorlevel 1 goto failed
+"%TEMP%\McpGeScanModelTests.exe"
 if errorlevel 1 goto failed
 popd
 exit /b 0

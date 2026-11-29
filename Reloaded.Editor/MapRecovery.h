@@ -74,6 +74,10 @@ namespace MapRecovery
                          RecoveryOutcome* outcome);
     // A recovery is running (the menu's, map.recover's or a test's).
     bool Running();
+    // MAP EXPORT of the open map into path (ge.scan reads its GE blocks), with
+    // the visible-group workaround recovery's own exports use. The caller
+    // reads the file and deletes it.
+    bool ExportMapFile(const std::filesystem::path& path, std::string& error);
     bool HandleSaveCommand(UINT commandId);
     constexpr UINT kRecalculateLightingCommandId = 40929;
     constexpr UINT kRecalculateSelectedLightingCommandId = 40930;

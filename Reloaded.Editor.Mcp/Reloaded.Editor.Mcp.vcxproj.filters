@@ -65,7 +65,9 @@
     <ClInclude Include="RecoveryReportModel.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="AnalysisReportModel.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="resource.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="ViewOverlay.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="Tools\Common.h"><Filter>Header Files\Tools</Filter></ClInclude>
+    <ClInclude Include="Tools\LiveGes.h"><Filter>Header Files\Tools</Filter></ClInclude>
     <ClInclude Include="Importers\Authoring.h"><Filter>Header Files\Importers</Filter></ClInclude>
     <ClInclude Include="Importers\Common.h"><Filter>Header Files\Importers</Filter></ClInclude>
     <ClInclude Include="Importers\Csv.h"><Filter>Header Files\Importers</Filter></ClInclude>
@@ -89,6 +91,7 @@
     <ClInclude Include="..\Reloaded.Editor\MapDesignModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\McpBridgeModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\McpBrushEditModel.h"><Filter>Shared Files</Filter></ClInclude>
+    <ClInclude Include="..\Reloaded.Editor\McpGeScanModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\McpGuardModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\McpPlanModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\ObjectivePlayersModel.h"><Filter>Shared Files</Filter></ClInclude>

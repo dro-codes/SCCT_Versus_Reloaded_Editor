@@ -327,9 +327,9 @@ checked in full, with the JSON pointer of any problem.
 
 | Tool | Purpose and main arguments |
 | --- | --- |
-| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `mapsettings` (Map Settings as the editor holds them, beside `<Map>-i.utc` on disk), `object` (`path`: a loaded object that is not an actor, such as a texture), `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges`, `spec` or `brush`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema` (so do `level`, `mapsettings` and `object`); `assets` takes `kind` and `query`, which matches the path or, for French asset names, their English (`"metal door"` finds `Porte_Metal01`; each result carries its `gloss`); `brush` takes `name` (or `actor`), `space` (`world` or `local`) and `limit`, and lists one brush's polygons (`brush.polygons`); `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. `stealth`, `reachability` and `performance` are the editor's measurements (`zone`, `box`, `team`, `camera`, `options`, `limit`); see [Analysis](#analysis). Read-only. |
-| `view_screenshot` | A PNG of a viewport: `viewport` (`perspective` or `top`), `maxEdge` (64-2048, default 1024), `camera {location, rotation}`, `frame` (actors), or `preset`: `overview`, `spawn:spy`, `spawn:merc`, `objective:<name>`. The camera is put back afterwards. |
-| `plan_render` | A top-down plan PNG, north up, of a `spec` or `path` (a `.level.json`, or `scct://examples/<name>`; offline) or of the live map (neither): pieces, brushes, spawns in team colours, objectives, cameras, security, lights, Event links and zones. `maxEdge`, `options` (`storey`, `labels`, `grid`, `legend`, `actorLabels`, `cones`, `title`). |
+| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `mapsettings` (Map Settings as the editor holds them, beside `<Map>-i.utc` on disk), `object` (`path`: a loaded object that is not an actor, such as a texture), `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges`, `spec` or `brush`. `ges` is every geometric event in the map, stock and placed by hand (`box`, `kinds`, `limit`; see [Geometric events](#geometric-events)). `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema` (so do `level`, `mapsettings` and `object`); `assets` takes `kind` and `query`, which matches the path or, for French asset names, their English (`"metal door"` finds `Porte_Metal01`; each result carries its `gloss`); `brush` takes `name` (or `actor`), `space` (`world` or `local`) and `limit`, and lists one brush's polygons (`brush.polygons`); `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. `stealth`, `reachability` and `performance` are the editor's measurements (`zone`, `box`, `team`, `camera`, `options`, `limit`); see [Analysis](#analysis). Read-only. |
+| `view_screenshot` | A PNG of a viewport: `viewport` (`perspective` or `top`), `maxEdge` (64-2048, default 1024), `camera {location, rotation}`, `frame` (actors), or `preset`: `overview`, `spawn:spy`, `spawn:merc`, `objective:<name>`. The camera is put back afterwards. `overlay: ["ges"]` draws every GE on the picture with its kind and index; the result carries the camera the shot was taken from. |
+| `plan_render` | A top-down plan PNG, north up, of a `spec` or `path` (a `.level.json`, or `scct://examples/<name>`; offline) or of the live map (neither): pieces, brushes, spawns in team colours, objectives, cameras, security, lights, Event links, zones and every GE. `maxEdge`, `options` (`storey`, `labels`, `grid`, `legend`, `actorLabels`, `cones`, `title`). |
 
 ### Validate
 
@@ -366,7 +366,7 @@ are listed as standing and do not. Each description lists the fields;
 | `mechanisms` | `doors`, other static-mesh `movers`, `lifts` (with `doorMesh`, `carDoorMesh`, `doorOpen`, `doorMoveTime`, `doors`, `switches`, `carSwitch`: the lift makes its own external doors, Key 0 open and Key 1 closed, and the car's SLiftDoor, all run by the SLift; never model them as `doors`), `buttons` (buttons and hacking panels). |
 | `events` | `links` (Event to Tag, with delay), `magic` (SMagicEvent documents), `messages`, `shakers`, `noises`, `level` (LevelInfo events at a time), `triggerLights`. |
 | `environment` | `lights` (presets ceiling, spot, sun, echelon-spot), `sounds`, `zones`, `volumes`, `ingredients`, `objects`, `meshes`, `vision`, `props`, `fish`, `softbody`, `animated`, `tutorials`. |
-| `geometric_events` | `ges` (ledge, hoh, pipe, ladder, zipline, fence, pole) and `geTriggers`. With no arguments it lists the GEs it knows. |
+| `geometric_events` | `ges` (ledge, hoh, pipe, ladder, zipline, fence, pole) and `geTriggers`. With no arguments it lists every GE in the map and the spec's. It never deletes a GE. |
 | `map_settings` | `level` (Level Properties: song, deathPawnHeight, motionTracking, events, geActivationMask), the Map Settings (`mapName`, `briefSpy`, `briefMerc`, `legend`, `legendInBrief`, `modes`, or all of them as `mapSettings`), `interface` (menu, briefing, loadingAtt, loadingDef images) and `minimap`. |
 
 ### Escape hatches
@@ -499,6 +499,41 @@ the Recovery.txt itself) without the editor: the summary, the facts the editor
 wrote, the categories and the rows, filtered by `category` and paged by `limit`
 and `offset`.
 
+## Geometric events
+
+The editor keeps no list of a map's geometric events (ledges, hand-over-hand
+bars, pipes, ladders, zip lines, fences, poles) that RE+ can read, so the bridge
+op `ge.scan` reads them from the map itself: the editor writes a MAP EXPORT to
+a temporary file under `System\ReloadedEditor\Mcp` (with the visible-group
+workaround map recovery uses), RE+ reads its top-level `Begin GE` blocks a
+line at a time, never holding the whole export in memory, and deletes the
+file. Every GE comes back, stock and placed by hand, as `{index, kind, points,
+hash, raw}`, with `counts` by kind and the time the export took
+(`timing.exportMs`: the export is the cost, seconds on a large map).
+
+- `index` is the GE's place in the export, not an ID: adding or deleting a GE
+  moves the ones after it. `hash` (the kind and the points to a thousandth of
+  a unit) names the same GE in every scan.
+- `map_query what:"ges"` reads them (`box`, `kinds`, `limit`), with Map
+  Design's records (`ge.list`) on the GEs it placed; `geometric_events` lists
+  them beside the spec's; `map_validate` measures every one of them with the
+  `ge.*` rules; `plan_render` of the live map draws them; and
+  `view_screenshot overlay:["ges"]` draws them on the screenshot, projected
+  with the camera the editor reports for the shot (`view.screenshot` now
+  returns `camera {location, rotation, mode, FovAngle, OrthoZoom}`).
+- An editor without `ge.scan` (an older RE+) answers with Map Design's
+  records only, and the result says so (`source: "ge.list"`, `partial`).
+
+**Deleting.** `ge.delete` runs the editor's GE DELETE, which deletes whatever
+GEs the user has selected in the editor (GE mode). It takes no target: the
+bridge can neither select a GE nor see which one is selected. No tool calls
+it by itself, `geometric_events` and `level_build` never delete a GE (a GE
+taken out of the spec stays in the map, with an `incremental.ge` warning), and
+an agent that needs one gone asks the user to select it, runs
+`workflow_request` `ge.delete`, compares `map_query what:"ges"` before and
+after, and reports which GEs went. Whether Undo brings a GE back is not yet
+confirmed (see [Status and known limitations](#status-and-known-limitations)).
+
 ## Bridge ops
 
 `workflow_request` runs one op of the editor's workflow bridge, the same ops
@@ -508,7 +543,7 @@ enforces whatever the client asks:
 
 | Policy | Ops |
 | --- | --- |
-| Read | `editor.state`, `log.tail`, `approval.status`, `blob.read`, `blob.free`, `actors`, `actors.query`, `map`, `map.file`, `settings.inspect`, `authoring.mapid`, `authoring.schema`, `authoring.export`, `authoring.preview`, `assets.search`, `view.screenshot`, `view.capture`, `view.restore`, `mapcheck.run`, `lighting.budget`, `scene.trace`, `ge.list`, `object.inspect`, `mapsettings.get`, `mcp.sidecar.get`, `props.copy`, `design.pieces`, `design.scene`, `design.grid`, `design.view`, `design.bspowners`, `design.builds`, `design.spawns`, `design.clearances`, `placement.selection`, `security.actors`, `light.list`, `objective.actors`, `stage.actors`, `stage.read`, `stage.preview`, `optimise.report`, `magic.classes`, `magic.assets`, `magic.inspect`, `magic.json.export`, `camera.snapshot`, `brush.visibility`, `usages`, `connections`, `surface.brushes`, `mesh.bounds`, `brush.snap.bounds`, `brush.polygons`, `vertex.selection`, `stairs.state`, `tag.preview`, `assembly.capture`, `emitterlib.list`, `emitterlib.packs`, `emitterlib.cache`, `emitterlib.problems`, `emitterlib.categories`, `emitterlib.selected`, `emitterlib.capture`, `skins.settings`, `objectiveplayers.state`, `conveyor.state`, `mover.selected`, `mover.state`, `mover.outline`, `mover.candidates`, `prefab.counts`, `prefab.instances`, `prefab.selectinstance`, `prefab.selectall`, `objimport.preview`, `lightshadow.scan`, `reach.run`, `reach.status`, `reach.cells`, `renderbudget.scan` |
+| Read | `editor.state`, `log.tail`, `approval.status`, `blob.read`, `blob.free`, `actors`, `actors.query`, `map`, `map.file`, `settings.inspect`, `authoring.mapid`, `authoring.schema`, `authoring.export`, `authoring.preview`, `assets.search`, `view.screenshot`, `view.capture`, `view.restore`, `mapcheck.run`, `lighting.budget`, `scene.trace`, `ge.list`, `ge.scan`, `object.inspect`, `mapsettings.get`, `mcp.sidecar.get`, `props.copy`, `design.pieces`, `design.scene`, `design.grid`, `design.view`, `design.bspowners`, `design.builds`, `design.spawns`, `design.clearances`, `placement.selection`, `security.actors`, `light.list`, `objective.actors`, `stage.actors`, `stage.read`, `stage.preview`, `optimise.report`, `magic.classes`, `magic.assets`, `magic.inspect`, `magic.json.export`, `camera.snapshot`, `brush.visibility`, `usages`, `connections`, `surface.brushes`, `mesh.bounds`, `brush.snap.bounds`, `brush.polygons`, `vertex.selection`, `stairs.state`, `tag.preview`, `assembly.capture`, `emitterlib.list`, `emitterlib.packs`, `emitterlib.cache`, `emitterlib.problems`, `emitterlib.categories`, `emitterlib.selected`, `emitterlib.capture`, `skins.settings`, `objectiveplayers.state`, `conveyor.state`, `mover.selected`, `mover.state`, `mover.outline`, `mover.candidates`, `prefab.counts`, `prefab.instances`, `prefab.selectinstance`, `prefab.selectall`, `objimport.preview`, `lightshadow.scan`, `reach.run`, `reach.status`, `reach.cells`, `renderbudget.scan` |
 | Undoable | `mcp.plan`, `undo.call`, `undo.steps`, `redo.steps`, `authoring.apply`, `select`, `design.block`, `design.blockbatch`, `design.align`, `design.layer`, `design.polyflags`, `design.repairflags`, `design.sendtolast`, `design.flags`, `design.group`, `design.translate`, `design.lift`, `design.tempstart`, `design.register`, `design.unregister`, `mcp.sidecar.set`, `placement.drop`, `placement.move`, `placement.turn`, `placement.copy`, `props.paste`, `start.create`, `alarm.locks`, `security.create`, `security.sensor`, `security.link`, `security.outputs`, `security.unlink`, `security.delete`, `security.move`, `stage.apply`, `objectiveplayers.set`, `objectiveplayers.playlevel`, `objectiveplayers.targets`, `conveyor.add`, `conveyor.sync`, `camera.order`, `camera.add`, `magic.component`, `magic.key`, `magic.json.import`, `magic.edit`, `magic.create`, `magic.link`, `objective.add`, `replace`, `tag.rename`, `assembly.place`, `emitterlib.place`, `brush.visibility.set`, `builder.fit`, `builder.fit.brush`, `vertex.portal`, `vertex.snap`, `brush.snap`, `brush.setvertices`, `stairs.smooth`, `stairs.remove`, `settings.edit`, `ge.add`, `surface.texture`, `ge.delete`, `mover.path`, `mover.settings`, `mover.wire`, `prefab.place`, `prefab.update`, `prefab.break` |
 | File | `map.new`, `map.open`, `map.save`, `map.recover`, `asset.texture`, `asset.mesh`, `package.save`, `object.set`, `interface.texture`, `minimap.apply`, `uas.build`, `mapsettings.set`, `optimise.release`, `conveyor.prepare`, `emitterlib.save`, `emitterlib.delete`, `emitterlib.update`, `objimport.import`, `prefab.save`, `mesh.export` |
 | Build | `design.build`, `build.all` |
@@ -552,7 +587,10 @@ Arguments of the ops made for the MCP server (the others take the shapes
 - `placement.move {moves:[{actor, delta}]}`, `placement.turn {changes:[{actor,
   rotation}]}`, `placement.copy {members, copies}`, `props.copy {actor}`,
   `props.paste {targets, properties}`.
-- `ge.add {command: ZL|HOH|PIPE|LADDER|FENCE|POLE|LG, points}`, `ge.list {}`.
+- `ge.add {command: ZL|HOH|PIPE|LADDER|FENCE|POLE|LG, points}` (keeps no record),
+  `ge.list {}` (only what Map Design recorded placing), `ge.scan {box, kinds, max}`
+  (every GE in the map, from a map export) and `ge.delete {}` (GE DELETE on the
+  user's GE selection): see [Geometric events](#geometric-events).
 - `surface.texture {texture, surfaces | brushes, faces}`: faces named by where
   their normal points (`floor`, `ceiling`, `+X`, `-X`, `+Y`, `-Y`; a carved
   room's east wall faces west, `-X`).
@@ -1011,7 +1049,9 @@ note?}`: the intent tools would change the open map's stored spec instead of
 the document being checked. A fix only the built map can take keeps its tool
 call, marked `live: true`. Errors come first. On the live map, `trace` (on
 by default) measures the built level: the floor under terminals, disks and
-GEs, so heights and clearances are checked for real.
+GEs, so heights and clearances are checked for real. The GEs measured are
+every GE in the map (`ge.scan`), stock ones too; `sources.ges` says how many,
+and which of a kind the rules do not know were left out.
 
 `level_spec_validate` and `level_build` run the same rules on the compiled spec
 before anything reaches the editor.
@@ -1126,10 +1166,14 @@ the ops and the menu) has been checked against a stubbed editor; **the native
 probe and the end-to-end run in a real editor have not passed yet**, so treat
 what follows as the current state, not a promise:
 
-- **Geometric events.** GEs can be added (`GE ADD`), not deleted or given GE
-  IDs over the bridge: delete them in GE mode and set IDs with **Set GE ID**.
-  `ge.list` knows only the GEs Map Design or the server added. Whether a GE
-  added inside a plan is undone with the rest of the plan is not yet confirmed.
+- **Geometric events.** See [Geometric events](#geometric-events): GEs are
+  added with `GE ADD`, read (all of them) from a map export, and deleted only
+  as the user's GE-mode selection; GE IDs are set by hand with **Set GE ID**.
+  Whether the editor's Undo takes back a GE added or deleted (inside a plan or
+  not) is not yet confirmed: the native probe's opt-in `-McpGeUndo` case
+  (spike S1) reports it. `ge.scan`'s reading of the export, and the top
+  view's scale the screenshot overlay assumes (OrthoZoom / 15 units across),
+  have been checked against fixtures, not yet against a real editor.
 - **Map Settings.** `map_settings` and `level_build` write them through
   `mapsettings.set` into `<Map>-i.MapSettings` and report what they replaced
   (`result.before`, `result.revert`); `map_query what:"mapsettings"` reads

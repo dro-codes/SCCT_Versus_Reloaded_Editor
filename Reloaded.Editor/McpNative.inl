@@ -403,16 +403,28 @@ Json AddGeometricEvent(const std::string& command,const Json& points)
     transaction.Commit();Redraw();
     return {{"command",text},{"points",at}};
 }
-// ge.delete: the editor's own GE DELETE, which removes the geometric event(s)
-// currently selected in GE mode. The stock editor has no console command to
-// select a specific GE, so the caller selects one in GE mode first; this only
-// issues the delete. One Undo step.
+// ge.delete: the editor's own GE DELETE, which removes whatever geometric
+// events the user has selected in GE mode. The bridge can neither select a
+// GE nor see the selection, so it cannot know which GE goes: the agent asks
+// the user to select it and compares ge.scan before and after. Inside a
+// Transaction; whether Undo restores a GE is not confirmed yet (spike S1).
 Json DeleteGeometricEvent()
 {
     Transaction transaction("Delete geometric event");
     if(!Exec("GE DELETE"))throw std::runtime_error("The editor refused: GE DELETE");
     transaction.Commit();Redraw();
-    return {{"command","GE DELETE"},{"note","Deleted the geometric event selected in GE mode."}};
+    return {{"command","GE DELETE"},{"note","Ran GE DELETE on the user's GE-mode selection. Compare ge.scan before and after to see which GEs went."}};
+}
+// view.screenshot's camera: where the viewport looked from, so the caller can
+// project world points onto the picture. Rotation in Unreal units (65536 a
+// turn); FovAngle (degrees) and OrthoZoom when the camera has them.
+Json ViewportCamera(uintptr_t camera)
+{
+    if(!camera)throw std::runtime_error("The viewport has no camera.");
+    const auto a=static_cast<Address>(camera);
+    Json c={{"location",Position(a)},{"rotation",RotationOf(a)},{"mode",Read<int>(a+0x4fc)}};
+    for(const auto& name:{"FovAngle","OrthoZoom"})if(auto p=Property(a,name))c[name]=Read<float>(a+Read<int>(p+0x3c));
+    return c;
 }
 // surface.texture: the stock Apply Texture on exactly the chosen surfaces, as
 // a Map JSON surface operation does it. A brush's faces are its built BSP

@@ -27,13 +27,14 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `authoring.export` {} → {blob, size} (read it with blob.read)
 - `authoring.preview` {document, baseDirectory} → {rows, tally, identities}; refuses texture and save operations as authoring.apply does
 - `assets.search` {kind, query, limit} → {assets: [{path, kind, class, bounds (staticmesh, local), gloss}], total, english}: query is in the path, or each of its words is in the path or its English gloss (RE+'s English for French asset names: "metal door" finds Porte_Metal01); english counts the matches by gloss alone
-- `view.screenshot` {viewport, maxEdge, camera {location, rotation}, frame} → {png, width, height}
+- `view.screenshot` {viewport, maxEdge, camera {location, rotation}, frame} → {png, width, height, viewport, camera {location, rotation, mode, FovAngle, OrthoZoom}}: camera is the one the picture was taken from (mode 13 is the top view)
 - `view.capture`
 - `view.restore` {view}
 - `mapcheck.run` {} → {rows: [{severity, group, check, message, actors, surfaces}], summary}
 - `lighting.budget` {}
 - `scene.trace` {segments: [{from, to}]} → {hits: [{hit, at, normal, actor}]}
-- `ge.list` {} → {elements}
+- `ge.list` {} → {elements}: only the GEs Map Design recorded placing ({kind, points, members, command}); ge.add records none
+- `ge.scan` {box {min, max}, kinds, max (500, at most 5000)} → {ges: [{index, kind, points, hash, raw, params}], total, matched, returned, truncated, counts, note, timing {exportMs, scanMs, exportBytes}, unparsed}: every GE in the map, stock and placed by hand, read from a MAP EXPORT to a temporary file (deleted after; the export is most of the time). kinds: LG, HOH, PIPE, LADDER, ZL, FENCE, POLE or the spec names; box keeps a GE with a point in it or its line through it. index is the GE's place in the export, not an ID: match GEs across scans by hash
 - `object.inspect` {path} → {actor: {path, class}, values, schema, unavailable, writable, reason | save}: any loaded object that is not an actor or a class (a texture, a material, the map's settings), by its full path, Package.Group.Name (`map_query what:"object"`); writable says whether `object.set` may change it (reason not_map_owned or unsaved_map when not), save how a change is kept
 - `mapsettings.get` {} → the interface package's file as the game reads it ({package, file, saved, settingsInFile, exports, textures}) and the map's SMapSettings as the editor holds them: `<Map>-i.MapSettings`, loaded with LOADMAPPROP as File > Open loads it and found by that path, never by class → {path, class, values, schema, unavailable, settings: true, editable: true, save}; when there are none, {values: null, editable: false, reason (unsaved_map or no_map_settings), message, steps} (`map_query what:"mapsettings"`)
 - `mcp.sidecar.get` {} → {sidecar}
@@ -161,8 +162,8 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `stairs.smooth` {surfaces}
 - `stairs.remove` {surfaces}
 - `settings.edit` {snapshot (from settings.inspect), changes {property: value}}
-- `ge.add` {command: ZL|HOH|PIPE|LADDER|FENCE|POLE|LG, points}
-- `ge.delete` {} → removes the geometric event selected in GE mode (no target args; select it there first)
+- `ge.add` {command: ZL|HOH|PIPE|LADDER|FENCE|POLE|LG, points} → {command, points}: the editor's GE ADD, pipes and ladders low end first; it keeps no record (ge.scan finds the GE)
+- `ge.delete` {} → runs the editor's GE DELETE, which deletes whatever GEs the user has selected in the editor (GE mode); whether Undo brings them back is not confirmed yet. It takes no target: the bridge can neither select a GE nor see which is selected. Ask the user to select the GE, ge.scan before and after, and report the difference; no tool calls it for you
 - `surface.texture` (not joinable) {texture, surfaces | brushes, faces}: faces by where their normal points (floor, ceiling, +X, -X, +Y, -Y)
 - `mover.path` {actor, path, label} → sets the mover's keyframe path
 - `mover.settings` {actor, changes} → changes the mover's settings (InitialState, MoveTime, …)

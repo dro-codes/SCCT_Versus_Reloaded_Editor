@@ -184,6 +184,26 @@ int main()
         for(const auto& r:{"ge.points","ge.obstacle","ge.ledge-reach","ge.ledge-height","ge.ledge-length","ge.pull-up","ge.fence-height","ge.fence-recommended",
                            "ge.hoh-clearance","ge.ladder-bars","ge.zipline-hang","ge.zipline-clearance","ge.zipline-slope","ge.point-order"})
             Check(std::string(r).rfind("ge.",0)==0,"ge rule ids");
+
+        // The same GE from the spec, Map Design's record and ge.scan.
+        const Json scanned{{"index",3},{"kind","LADDER"},{"points",{{0,300,0},{0,300,320},{0,332,0}}},{"hash","x"}};
+        const Json entry{{"id","l1"},{"kind","ladder"},{"points",{{0,300,320},{0,300,0},{0,332,150}}}};
+        const Json record{{"kind","Ladder"},{"points",{{0.4,300,0},{0,300,320.3},{0,332,0}}},{"members",Json::array({{{"path","MyLevel.Brush9"},{"class","Engine.Brush"}}})},{"command","GE ADD LADDER ..."}};
+        Check(Ge::Same(scanned,entry) && Ge::Same(entry,record) && Ge::Same(scanned,record),"a spec entry in any order, a record and a scanned GE are one GE");
+        Check(!Ge::Same(scanned,{{"kind","PIPE"},{"points",scanned.at("points")}}) && !Ge::Same(scanned,record,0.1),"another kind, or beyond the tolerance");
+        Check(!Ge::Same({{"kind","DOOR"},{"points",{{0,0,0},{1,1,1}}}},{{"kind","DOOR"},{"points",{{0,0,0},{1,1,1}}}}),"a kind the model does not know matches nothing");
+        // Merge lays Map Design's records over a scan.
+        const Json scannedLedge{{"index",0},{"kind","LG"},{"points",{{-256,512,208},{256,512,208}}}};
+        const Json gone{{"kind","Zip line"},{"points",{{0,0,600},{900,0,300}}},{"members",Json::array()}};
+        Json scan{{"ges",{scannedLedge,scanned}},{"total",2},{"matched",2},{"returned",2},{"truncated",false}};
+        auto merged=Ge::Merge(scan,{{"elements",{record,gone}}});
+        Check(merged.at("ges")[1].at("design").at("kind")=="Ladder" && merged.at("ges")[1].at("design").at("members")[0].at("path")=="MyLevel.Brush9" && !merged.at("ges")[0].contains("design"),
+              "a matched GE carries its record");
+        Check(merged.at("designRecords").at("records")==2 && merged.at("designRecords").at("matched")==1 && merged.at("designRecords").at("missing")[0].at("kind")=="Zip line",
+              "a record no GE matches is missing");
+        scan["total"]=9;
+        Check(!Ge::Merge(scan,{{"elements",{record,gone}}}).at("designRecords").contains("missing"),"a filtered scan cannot say a record is missing");
+        Check(Ge::Merge(scan,Json::array())==scan && Ge::Merge(Json::array(),{{"elements",{record}}})==Json::array(),"nothing to merge");
         std::cout<<"GeometricEventModel tests passed\n";
         return 0;
     }

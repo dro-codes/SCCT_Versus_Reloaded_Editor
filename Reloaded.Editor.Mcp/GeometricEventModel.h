@@ -183,8 +183,8 @@ namespace Mcp::Ge
         double surface = -1;                  // ledge to wall behind it; <0 unknown
     };
     // {kind | command, points, bars?, barSpacing?, surface?}: a level spec ges[]
-    // entry, a ge.add request or a ge.list element ({kind: "Zip line", points,
-    // command: "GE ADD ZL ..."}).
+    // entry, a ge.add request, a ge.list element ({kind: "Zip line", points,
+    // command: "GE ADD ZL ..."}) or a ge.scan GE ({index, kind: "ZL", points}).
     inline Element FromJson(const Json& ge)
     {
         if (!ge.is_object()) throw std::runtime_error("A geometric event is {kind, points}.");
@@ -209,6 +209,73 @@ namespace Mcp::Ge
         if (e.bars) out["bars"] = e.bars;
         if (e.surface >= 0) out["surface"] = e.surface;
         return out;
+    }
+
+    // Two GEs are the same GE when they are of one kind and every point is
+    // within tolerance of the other's, pipes and ladders compared in the order
+    // GE ADD gets them (ge.add and Map Design reorder them so). A spec entry,
+    // a ge.list record and a ge.scan GE compare alike; one that does not
+    // parse (a kind the model does not know) matches nothing.
+    struct Shape { const Kind* kind = nullptr; std::vector<Vector> points; };
+    inline Shape ShapeOf(const Json& ge)
+    {
+        try
+        {
+            auto e = FromJson(ge);
+            if (e.points.size() == static_cast<size_t>(e.kind->points)) e.points = Ordered(*e.kind, e.points);
+            return {e.kind, e.points};
+        }
+        catch (const std::exception&) { return {}; }
+    }
+    inline bool Same(const Shape& x, const Shape& y, double tolerance = 1)
+    {
+        if (!x.kind || x.kind != y.kind || x.points.size() != y.points.size()) return false;
+        for (size_t i = 0; i < x.points.size(); ++i)
+        {
+            const auto& p = x.points[i];
+            const auto& q = y.points[i];
+            if (std::sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2])) > tolerance) return false;
+        }
+        return true;
+    }
+    inline bool Same(const Json& a, const Json& b, double tolerance = 1) { return Same(ShapeOf(a), ShapeOf(b), tolerance); }
+    // ge.scan's reply with Map Design's records (ge.list's elements) laid
+    // over it: a GE a record matches gets design {kind, members}, the record's
+    // panel name and the brushes that mark it. When the scan holds every GE of
+    // the map (no box or kinds, not truncated), the records no GE matches are
+    // listed as missing: deleted by hand or undone since Map Design placed them.
+    inline Json Merge(Json scan, const Json& listed)
+    {
+        const Json& records = listed.is_object() && listed.contains("elements") ? listed.at("elements") : listed;
+        if (!scan.is_object() || !scan.contains("ges") || !scan.at("ges").is_array() || !records.is_array() || records.empty()) return scan;
+        std::vector<bool> used(records.size(), false);
+        std::vector<Shape> shapes;
+        for (const auto& record : records) shapes.push_back(ShapeOf(record));
+        size_t matched = 0;
+        for (auto& ge : scan["ges"])
+        {
+            const auto shape = ShapeOf(ge);
+            for (size_t i = 0; i < records.size(); ++i)
+            {
+                if (used[i] || !Same(shape, shapes[i])) continue;
+                Json design{{"kind", records[i].value("kind", std::string())}};
+                if (records[i].contains("members")) design["members"] = records[i].at("members");
+                ge["design"] = design;
+                used[i] = true;
+                ++matched;
+                break;
+            }
+        }
+        Json summary{{"records", records.size()}, {"matched", matched}};
+        if (scan.value("matched", -1) == scan.value("total", -2) && !scan.value("truncated", false))
+        {
+            Json missing = Json::array();
+            for (size_t i = 0; i < records.size(); ++i)
+                if (!used[i]) missing.push_back(records[i]);
+            if (!missing.empty()) summary["missing"] = missing;
+        }
+        scan["designRecords"] = summary;
+        return scan;
     }
 
     // The floor under a point: the height of the first surface straight below

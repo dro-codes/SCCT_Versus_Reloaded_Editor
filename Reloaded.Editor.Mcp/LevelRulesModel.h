@@ -726,7 +726,7 @@ namespace Mcp::Rules
     }
     // The live map: actors.query's result (one page, or every page's actors
     // in one list) and extra {level (settings.inspect), mapSettings
-    // (mapsettings.get), ges (ge.list), pieces, spawns (design.spawns, whose
+    // (mapsettings.get), ges (ge.scan's GEs, or ge.list), pieces, spawns (design.spawns, whose
     // teams fill TeamNumber where reflection has none), modes, mapName,
     // mapFile, geometryBuilt, release, mapCheck, lighting, schema}.
     inline Scene SceneFromQuery(const Json& actorsQueryResult, const Json& extra)

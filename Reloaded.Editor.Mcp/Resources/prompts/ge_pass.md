@@ -35,8 +35,8 @@ The rule catalogue is not embedded, to keep this recipe short: read `scct://rule
 ## Recipe
 
 1. **Read the map.**
-   - Call `editor_status`, `map_query` with `what:"design"` (blockout pieces and their bounds), `map_query` with `what:"ges"` (existing GEs, where reported) and `plan_render`.
-   - Call `view_screenshot` on the area.
+   - Call `editor_status`, `map_query` with `what:"design"` (blockout pieces and their bounds), `map_query` with `what:"ges"` (every GE already in the map, stock ones too; `box` narrows it to the area) and `plan_render`.
+   - Call `view_screenshot` on the area with `overlay:["ges"]`, which draws the existing GEs with their kinds.
 2. **Find candidates.** Look for:
    - edges of platforms, balconies and crates at 208-448 above a floor;
    - vertical pipes and shafts;
@@ -61,5 +61,6 @@ The rule catalogue is not embedded, to keep this recipe short: read `scct://rule
    - The GE IDs themselves are assigned with the editor's `Set GE ID` (right-click a GE); ask the user to do that by hand.
 5. **Check.**
    - Call `map_validate` with `include:["wiki"]`, and fix every `ge.*` finding. Each cites the measurement it failed.
-   - Call `view_screenshot` on each new route.
+   - Call `view_screenshot` with `overlay:["ges"]` on each new route.
+   - No tool deletes a GE. If one must go, ask the user to select it in GE mode, run `workflow_request` with `op:"ge.delete"`, and compare `map_query what:"ges"` before and after (`scct://docs/tool-reference`, Deleting a GE).
 6. **Report.** List the routes added (from → to, using which GEs), the measurements, and what to playtest in game.
