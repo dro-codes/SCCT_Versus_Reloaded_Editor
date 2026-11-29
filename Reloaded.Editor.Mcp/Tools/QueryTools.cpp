@@ -401,6 +401,8 @@ namespace
             {
                 auto again = q;
                 again["what"] = "reachability";
+                // The cells asked for come back once the run is done.
+                for (const char* key : {"box", "limit"}) if (Has(a, key)) again[key] = a.at(key);
                 status["next"] = Json::array({Next("map_query", "The fill goes on in the editor between calls: ask again in a few seconds.", again)});
             }
             else if (Has(a, "box") || Has(a, "limit"))

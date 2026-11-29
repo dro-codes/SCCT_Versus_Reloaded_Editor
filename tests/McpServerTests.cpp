@@ -600,6 +600,20 @@ void MeshEdits()
     h.fake.Clear("usages");
     h.fake.On("usages",Json::array({row(six,"StaticMesh",false)}));
     refused({{"action","replace_mesh"},{"from","Generic_Ind.Caisses.Caisse01"},{"to","AquaD_STM.X"}},"No placed actor draws");
+    // A copy the same call deletes is left out of every copy's swap, and an
+    // actor named for both is refused before anything runs.
+    h.fake.Clear("usages");
+    h.fake.On("usages",Json::array({row(three,"StaticMesh",true),row(five,"StaticMesh",true)}));
+    auto both=h.Call("actors_edit",{{"allowDeletes",true},{"edits",Json::array({{{"action","delete"},{"actor","StaticMeshActor3"}},
+        {{"action","replace_mesh"},{"from","Generic_Ind.Caisses.Caisse01"},{"to","AquaD_STM.Caisse01_Edit"}}})}});
+    Check(both.at("isError")==false,("delete and every copy: "+Text(both)).c_str());
+    plan=h.fake.Last("mcp.plan")->args;
+    Check(plan.at("steps").size()==2 && plan.at("steps")[1].at("op")=="replace" && plan.at("steps")[1].at("args").at("usages")==Json::array({row(five,"StaticMesh",true)}),
+          "the deleted copy is not swapped");
+    const auto before=h.fake.Count("mcp.plan");
+    auto named=h.Call("actors_edit",{{"allowDeletes",true},{"edits",Json::array({{{"action","delete"},{"actor","StaticMeshActor3"}},
+        {{"action","replace_mesh"},{"actor","StaticMeshActor3"},{"from","Generic_Ind.Caisses.Caisse01"},{"to","AquaD_STM.X"}}})}});
+    Check(named.at("isError")==true && Text(named).find("both deleted and edited")!=std::string::npos && h.fake.Count("mcp.plan")==before,"deleted and replaced: refused");
 }
 // A brush vertex by vertex: map_query what:"brush" reads brush.polygons, and
 // actors_edit move_vertices is a brush.setvertices step of its plan, its
@@ -667,6 +681,26 @@ void BrushVertices()
     auto bent=h.Call("actors_edit",{{"edits",Json::array({{{"action","move_vertices"},{"actor","Ramp3"},{"vertices",Json::array({{{"from",{1024,0,128}},{"to",{1024,0,192}}}})}}})}});
     Check(bent.at("isError")==true && bent.at("structuredContent").at("reason")=="non_planar" && bent.at("structuredContent").at("details").at("cause").at("polygon")==4,
           "refused non_planar, naming the polygon");
+    // Two edits of one brush are one step, so the second does not find the
+    // brush the first moved; they run before any set of the same call.
+    h.fake.Clear("mcp.plan");
+    h.fake.On("mcp.plan",Json{{"steps",Json::object()},{"undo",{{"steps",1}}}});
+    h.fake.On("magic.inspect",Json{{"actor",ramp},{"values",{{"Location","(X=512,Y=0,Z=0)"}}}});
+    h.fake.On("authoring.mapid",Json{{"map","c:\\game\\packages\\mapsed\\aquad.sdc"}});
+    const Json first=Json::array({{{"from",{1024,0,128}},{"to",{1024,0,192}}}}),second=Json::array({{{"from",{1024,256,128}},{"to",{1024,256,192}}}});
+    auto twice=h.Call("actors_edit",{{"edits",Json::array({{{"action","set"},{"actor","Ramp3"},{"properties",{{"Location","(X=600,Y=0,Z=0)"}}}},
+        {{"action","move_vertices"},{"actor","Ramp3"},{"vertices",first},{"before","00112233aabbccdd"}},
+        {{"action","move_vertices"},{"actor","MyLevel.Ramp3"},{"vertices",second}}})}});
+    Check(twice.at("isError")==false,("two vertex edits of one brush: "+Text(twice)).c_str());
+    const auto& steps=h.fake.Last("mcp.plan")->args.at("steps");
+    Check(steps.size()==2 && steps[0].at("op")=="brush.setvertices" && steps[1].at("op")=="authoring.apply","one brush.setvertices, before the document's set");
+    Check(steps[0].at("args").at("edits")==Json::array({first[0],second[0]}) && steps[0].at("args").at("before")=="00112233aabbccdd","both edits, the one before");
+    const auto count=h.fake.Count("mcp.plan");
+    auto mixed=h.Call("actors_edit",{{"edits",Json::array({{{"action","move_vertices"},{"actor","Ramp3"},{"vertices",first}},
+        {{"action","move_vertices"},{"actor","Ramp3"},{"vertices",second},{"space","local"}}})}});
+    Check(mixed.at("isError")==true && Text(mixed).find("world and local")!=std::string::npos && h.fake.Count("mcp.plan")==count,"one space per brush");
+    auto gone=h.Call("actors_edit",{{"allowDeletes",true},{"edits",Json::array({{{"action","delete"},{"actor","Ramp3"}},{{"action","move_vertices"},{"actor","Ramp3"},{"vertices",first}}})}});
+    Check(gone.at("isError")==true && Text(gone).find("both deleted and edited")!=std::string::npos && h.fake.Count("mcp.plan")==count,"a brush deleted is not reshaped");
 }
 void Escape()
 {

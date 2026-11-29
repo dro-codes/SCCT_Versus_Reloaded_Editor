@@ -201,10 +201,11 @@ Undo buffer; otherwise it is refused (`not_newest`) and Redo is kept.
 tools also `mode: "preview"`): the editor works out the same change, returns its
 preview rows (the Map JSON preview's **Add**, **Modify**, **Move**, **Delete**,
 **Link**, **Package** and **Surface** rows) and changes nothing. `map.recover`,
-`object.set` and `mapsettings.set` make every check of the real call in their
-dry run and write nothing. A plan step that would fail is listed in the dry
-run's `errors`; an `optional` one leaves the plan `ok`, as it would not stop
-it on apply.
+`object.set`, `mapsettings.set` and `brush.setvertices` make every check of the
+real call in their dry run and write nothing. A plan step that would fail is
+listed in the dry run's `errors`; an `optional` one in `pre` or `post` leaves
+the plan `ok`, as it would not stop it on apply (a failing step in `steps`
+undoes them all, optional or not).
 
 **Dialogs.** While a call runs, a dialog it opens is answered: a known one with
 its known answer, any other with its most cautious button. That button is

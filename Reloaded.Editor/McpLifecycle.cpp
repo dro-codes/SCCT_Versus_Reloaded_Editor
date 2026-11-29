@@ -1209,7 +1209,9 @@ namespace
             throw Bridge::Error(Bridge::Code::Stale, path + " changed since it was read (" + key + "). Read it again.");
         const auto prepared = Objects::Prepare(snapshot, properties, path);
         if (Current().dryRun) return Objects::Outcome(op, path, prepared, snapshot.at("values"), true, save);
-        const auto fresh = Editor::SetObjectProperties(path, prepared.changes, before);
+        // before was checked above, names in any case, on this same thread:
+        // the native write need not check it again with exact names.
+        const auto fresh = Editor::SetObjectProperties(path, prepared.changes, Json());
         return Objects::Outcome(op, path, prepared, fresh.at("values"), false, save);
     }
     Json SetObject(const Json& q)
@@ -1237,7 +1239,8 @@ namespace
         s.path = Objects::SettingsPath(s.stem);
         s.refusal = Objects::SettingsFileRefusal(Editor::MapFile(), s.stem);
         if (s.refusal) return s;
-        Editor::Exec("LOADMAPPROP MAP=\"" + s.stem + "\"");
+        // LOADMAPPROP only when they are not in memory yet: once a session.
+        if (Editor::ObjectFacts(s.path).is_null()) Editor::Exec("LOADMAPPROP MAP=\"" + s.stem + "\"");
         s.refusal = Objects::SettingsRefusal(s.stem, Editor::ObjectFacts(s.path));
         return s;
     }

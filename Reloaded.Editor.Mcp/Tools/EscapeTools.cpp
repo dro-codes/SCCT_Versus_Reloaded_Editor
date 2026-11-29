@@ -56,9 +56,9 @@ namespace
     }
     // replace_mesh: the replace op's usage rows (from the usages op) of the
     // actors whose StaticMesh is `from`: those named (lowercased path ->
-    // path), or every placed copy when none are. Each named actor must be
-    // among them.
-    Json MeshUsages(ToolContext& c, const std::string& from, const std::map<std::string, std::string>& actors)
+    // path), or every placed copy when none are, less those the same call
+    // deletes (lowercased paths). Each named actor must be among them.
+    Json MeshUsages(ToolContext& c, const std::string& from, const std::map<std::string, std::string>& actors, const std::set<std::string>& deleted)
     {
         const auto all = Call(c, "usages", {{"asset", from}});
         Json rows = Json::array();
@@ -69,6 +69,7 @@ namespace
             if (Lower(row.value("property", std::string())) != "staticmesh" || !row.value("replaceable", false)) continue;
             const auto path = Lower(row.at("actor").value("path", std::string()));
             if (!actors.empty() && !actors.count(path)) continue;
+            if (deleted.count(path)) continue;
             rows.push_back(row);
             found.insert(path);
         }
@@ -79,11 +80,12 @@ namespace
     }
 
     // ----------------------------------------------------------- actors_edit
-    // Each edit becomes part of one mcp.plan: set, scale and delete as one
-    // version 3 map-changes document (whose deletes run first), then brush
-    // vertex moves (brush.setvertices, against the polygons as they were
-    // read), moves, turns, mesh replacements, property pastes, Tag renames,
-    // drops and, last, copies (which paste actors, so nothing may delete after them).
+    // Each edit becomes part of one mcp.plan: brush vertex moves first (one
+    // brush.setvertices per brush, against the polygons and placement as
+    // they were read), then set, scale and delete as one version 3
+    // map-changes document, then moves, turns, mesh replacements, property
+    // pastes, Tag renames, drops and, last, copies (which paste actors, so
+    // nothing may delete after them). An actor deleted is not also edited.
     ToolResult ActorsEdit(const Json& a, ToolContext& c)
     {
         const auto edits = a.value("edits", Json::array());
@@ -109,7 +111,11 @@ namespace
         size_t at = 0;
         std::map<std::string, Json> updates;          // path -> {identity, properties}
         std::vector<std::string> updateOrder;
-        std::vector<Json> deletes, vertexMoves, moves, turns, renames, pastes, drops, copies;
+        std::vector<Json> deletes, moves, turns, renames, pastes, drops, copies;
+        // move_vertices: one brush.setvertices per brush (lowercased path), in the order first named.
+        std::map<std::string, Json> vertexMoves;
+        std::vector<std::string> vertexOrder;
+        std::map<std::string, std::string> edited; // replace_mesh and move_vertices actors: lowercased path -> path
         // replace_mesh: (from, to) -> the actors named (none: every copy); and the actors whose mesh is read first.
         std::map<std::pair<std::string, std::string>, std::pair<std::map<std::string, std::string>, bool>> swaps;
         std::vector<std::pair<std::string, std::string>> unread; // path, to
@@ -144,6 +150,7 @@ namespace
             {
                 if (!e.contains("to")) throw std::runtime_error("replace_mesh needs to: the static mesh " + path + " draws instead.");
                 const auto to = MeshArg(e.at("to"), "replace_mesh to");
+                edited.emplace(Lower(path), path);
                 if (e.contains("from")) swaps[{MeshArg(e.at("from"), "replace_mesh from"), to}].first.emplace(Lower(path), path);
                 else unread.emplace_back(path, to);
             }
@@ -178,9 +185,30 @@ namespace
                     BrushEdit::World(e.value("space", Json()));
                 }
                 catch (const Bridge::Error& error) { throw Bridge::Error(error.code, std::string(error.what()) + " (move_vertices of " + path + ")", error.reason, error.details); }
-                Json args{{"brush", identity}, {"edits", vertices}, {"space", e.value("space", Json("world"))}};
-                if (Has(e, "before")) args["before"] = e.at("before");
-                vertexMoves.push_back(std::move(args));
+                // One step per brush: a second step would find the brush the
+                // first one moved (and its before stale).
+                const auto space = e.value("space", Json("world"));
+                const auto key = Lower(path);
+                auto found = vertexMoves.find(key);
+                if (found == vertexMoves.end())
+                {
+                    Json args{{"brush", identity}, {"edits", vertices}, {"space", space}};
+                    if (Has(e, "before")) args["before"] = e.at("before");
+                    vertexMoves.emplace(key, std::move(args));
+                    vertexOrder.push_back(key);
+                }
+                else
+                {
+                    auto& args = found->second;
+                    if (args.at("space") != space) throw std::runtime_error("move_vertices of " + path + " are given in both world and local space; give them in one.");
+                    if (Has(e, "before"))
+                    {
+                        if (args.contains("before") && args.at("before") != e.at("before")) throw std::runtime_error("move_vertices of " + path + " carry different before fingerprints; read the brush once and use that one.");
+                        args["before"] = e.at("before");
+                    }
+                    for (const auto& vertex : vertices) args["edits"].push_back(vertex);
+                }
+                edited.emplace(key, path);
             }
             else if (action == "copy")
             {
@@ -199,6 +227,8 @@ namespace
         }
         for (const auto& key : updateOrder)
             if (deleted.count(key)) throw std::runtime_error("An actor cannot be both deleted and updated in one call: " + PathOf(updates[key].at("actor")) + ".");
+        for (const auto& [key, path] : edited)
+            if (deleted.count(key)) throw std::runtime_error("An actor cannot be both deleted and edited in one call: " + path + ".");
         // The mesh each replace_mesh without from replaces: what the actor draws now.
         if (!unread.empty())
         {
@@ -221,6 +251,7 @@ namespace
         Json plan{{"steps", Json::array()}};
         int n = 0;
         auto add = [&](const std::string& op, Json args) { plan["steps"].push_back(Step("e" + std::to_string(++n), op, std::move(args))); };
+        for (const auto& key : vertexOrder) add("brush.setvertices", vertexMoves.at(key));
         if (!updates.empty() || !deletes.empty())
         {
             // The values every update and delete is checked against, read now.
@@ -238,7 +269,6 @@ namespace
             if (!deletes.empty()) document["allowDeletes"] = true;
             add("authoring.apply", {{"document", document}});
         }
-        for (const auto& vertices : vertexMoves) add("brush.setvertices", vertices);
         if (!moves.empty()) add("placement.move", {{"moves", moves}, {"label", label}});
         if (!turns.empty()) add("placement.turn", {{"changes", turns}, {"label", label}});
         // The editor's replace (Find Asset Usages' Replace) on the usage rows
@@ -246,7 +276,7 @@ namespace
         // stays in its package.
         for (const auto& [meshes, who] : swaps)
         {
-            const auto rows = MeshUsages(c, meshes.first, who.second ? std::map<std::string, std::string>() : who.first);
+            const auto rows = MeshUsages(c, meshes.first, who.second ? std::map<std::string, std::string>() : who.first, deleted);
             if (who.second)
                 for (const auto& row : rows) changed.push_back(row.at("actor").value("path", std::string()));
             add("replace", {{"usages", rows}, {"source", meshes.first}, {"replacement", meshes.second}});

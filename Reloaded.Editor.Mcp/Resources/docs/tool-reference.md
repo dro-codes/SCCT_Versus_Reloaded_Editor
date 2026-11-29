@@ -260,7 +260,7 @@ Direct edits to live actors, run as one plan and so one Undo step. Each edit nam
 - `copy_properties {from, only}`: pastes another actor's editable properties (`only`: just those names).
 - `rename_tag {tag}`: renames the Tag (letters, digits, underscore; unique) and every Event and event group that named it.
 
-The plan runs the Map JSON document first (deletes, then the `set` and `scale` updates), then moves, turns, mesh replacements, property pastes, Tag renames, drops and copies.
+The plan moves brush vertices first (one `brush.setvertices` per brush, so several `move_vertices` edits of a brush need one `before`), then runs the Map JSON document (deletes, then the `set` and `scale` updates), then moves, turns, mesh replacements, property pastes, Tag renames, drops and copies. An actor deleted in the call cannot also be updated, have its mesh replaced or its vertices moved; replacing every copy of a mesh leaves out the copies the call deletes.
 
 ## assets_import
 

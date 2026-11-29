@@ -164,7 +164,8 @@ struct Editor
     }
     // McpOps.cpp's mcp.plan: pre, steps (one Undo step), post; a dry run
     // runs the reads and the checks of the ops whose dry run is their own,
-    // and previews the rest. An optional step that would fail leaves it ok.
+    // and previews the rest. An optional pre or post step that would fail
+    // leaves it ok; a failing step among the steps undoes them all.
     Json Run(const Json& plan,bool dryRun)
     {
         Plan::Check(plan);
@@ -176,6 +177,7 @@ struct Editor
             for(const auto& step:plan.at(section))
             {
                 const auto id=step.at("id").get<std::string>(),op=step.at("op").get<std::string>();
+                const bool skippable=step.value("optional",false) && std::string(section)!="steps";
                 Json args;
                 try{args=Plan::Bind(step.at("args"),results);}
                 catch(const std::exception& e)
@@ -196,7 +198,7 @@ struct Editor
                         try{results[id]=Result(op,args,true);preview.push_back({{"step",id},{"section",section},{"change",op},{"note",results[id].value("note",std::string())}});}
                         catch(const std::exception& e)
                         {
-                            errors[id]=e.what();ok=ok && step.value("optional",false);
+                            errors[id]=e.what();ok=ok && skippable;
                             preview.push_back({{"step",id},{"section",section},{"change",op},{"note","fails as the map is now"},{"error",e.what()}});
                         }
                     }
@@ -206,7 +208,7 @@ struct Editor
                 try{results[id]=Result(op,args);}
                 catch(const std::exception& e)
                 {
-                    if(step.value("optional",false)){errors[id]=e.what();continue;}
+                    if(skippable){errors[id]=e.what();continue;}
                     throw Bridge::Error(Bridge::Code::EditorError,"Plan step \""+id+"\" ("+op+") failed: "+e.what(),"",{{"failedStep",id},{"rolledBack",std::string(section)=="steps"}});
                 }
             }
