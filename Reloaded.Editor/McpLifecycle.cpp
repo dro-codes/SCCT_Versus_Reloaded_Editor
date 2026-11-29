@@ -6,6 +6,7 @@
 #include "McpBridgeModel.h"
 #include "McpSafetyModel.h"
 #include "McpRecoverModel.h"
+#include "McpGeScanModel.h"
 #include "McpEditor.h"
 #include "WorkflowEditor.h"
 #include "WorkflowTools.h"
@@ -50,6 +51,7 @@ namespace
     namespace Editor = Workflow::Editor;
     namespace Bridge = Mcp::Bridge;
     namespace Safety = Mcp::Safety;
+    namespace GeScan = Mcp::GeScan;
     namespace fs = std::filesystem;
 
     [[noreturn]] void Invalid(const std::string& message) { throw Bridge::Error(Bridge::Code::Invalid, message); }
@@ -741,6 +743,9 @@ namespace
             if (!restore.is_null()) try { Editor::RestoreView(restore); } catch (const std::exception&) {}
         };
         LevelSnapshot::Picture picture;
+        // The camera the picture was taken from, so the caller can draw world
+        // points onto it (view_screenshot's overlay); left out if unreadable.
+        Json camera;
         try
         {
             if (q.contains("frame") && q.at("frame").is_array() && !q.at("frame").empty())
@@ -750,10 +755,54 @@ namespace
                 framed = Editor::FrameCamera(viewport.camera, q.at("frame"), r.bottom > 0 ? static_cast<double>(r.right) / r.bottom : 4.0 / 3);
             }
             picture = LevelSnapshot::ViewportImage(viewport, maxEdge);
+            try { camera = Editor::ViewportCamera(viewport.camera); }
+            catch (const std::exception& e) { Logger::log(std::string("MCP: the screenshot's camera could not be read: ") + e.what()); }
         }
         catch (...) { putBack(); throw; }
         putBack();
-        return {{"png", Bridge::Base64(picture.png)}, {"mimeType", "image/png"}, {"width", picture.width}, {"height", picture.height}, {"viewport", kind}};
+        Json result{{"png", Bridge::Base64(picture.png)}, {"mimeType", "image/png"}, {"width", picture.width}, {"height", picture.height}, {"viewport", kind}};
+        if (!camera.is_null()) result["camera"] = camera;
+        return result;
+    }
+
+    // ge.scan: every geometric event of the open map, stock or placed by
+    // hand, which the editor keeps no list of that RE+ can read: a MAP EXPORT
+    // into a file beside the blobs, read a line at a time for its GE blocks
+    // (McpGeScanModel.h), then deleted. The export is the cost, so the result
+    // says how long it took.
+    Json ScanGeometricEvents(const Json& q)
+    {
+        GeScan::Scanner scanner(GeScan::ReadFilter(q));
+        const auto folder = McpBridge::Directory();
+        std::error_code error;
+        fs::create_directories(folder, error);
+        const auto file = folder / ("ge-scan-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()) + ".t3d");
+        struct Remove
+        {
+            fs::path file;
+            ~Remove() { std::error_code ignored; fs::remove(file, ignored); }
+        } remove{file};
+        const auto started = std::chrono::steady_clock::now();
+        std::string failure;
+        if (!MapRecovery::ExportMapFile(file, failure)) throw std::runtime_error(failure.empty() ? std::string("The editor could not export the map.") : failure);
+        const auto exported = std::chrono::steady_clock::now();
+        std::ifstream in(file, std::ios::binary);
+        if (!in) throw std::runtime_error("The editor did not write its map export (" + Text(file) + ").");
+        uint64_t bytes = 0;
+        for (std::string line; std::getline(in, line);)
+        {
+            bytes += line.size() + 1;
+            scanner.Line(line);
+        }
+        if (in.bad()) throw std::runtime_error("The map export could not be read (" + Text(file) + ").");
+        const auto scanned = std::chrono::steady_clock::now();
+        auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to)
+        {
+            return static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count());
+        };
+        auto result = scanner.Result();
+        result["timing"] = {{"exportMs", ms(started, exported)}, {"scanMs", ms(exported, scanned)}, {"exportBytes", bytes}};
+        return result;
     }
 
     // ------------------------------------------------- packages and assets --
@@ -1079,6 +1128,7 @@ void RegisterLifecycle()
     Read("lighting.budget", [](const Json&) -> Json { return LightingBudget::Measure(); });
 
     Read("design.pieces", DesignPieces);
+    Read("ge.scan", ScanGeometricEvents);
 
     // Packages and assets: the map's own only.
     Write("asset.texture", ImportTexture);

@@ -71,7 +71,8 @@ Tools > MCP > Enable MCP server (command 41720), as a user would.
 | `build.all` | `ok`; no dialog answered (its progress window is left alone) |
 | `mapcheck.run` | `{rows:[{severity, group, check, message, actors, surfaces}], summary:{errors, warnings, info}}` |
 | `ge.add LADDER` | `GE ADD LADDER X1=...`; its `undo` block is recorded (spike S1) |
-| `view.screenshot` | a PNG whose IHDR matches `width`/`height`, over 256 px; saved as `mcp_screenshot.png` |
+| `-McpGeUndo` only: `ge.scan`, `ge.add LG`, `ge.scan`, `TRANSACTION UNDO`, `ge.scan` | the second scan has one GE more, a ledge whose hash the first lacked; `mcp_ge_undo` records the three totals, the export times and bytes, and whether the ledge went with Undo (spike S1); `mcp_ge_scan_sample` the GEs as read |
+| `view.screenshot` | a PNG whose IHDR matches `width`/`height`, over 256 px; saved as `mcp_screenshot.png`; `camera` has `location`, `rotation`, `mode` and `FovAngle` (recorded as `mcp_screenshot_camera`) |
 | `authoring.export` over 8 MiB | the map is filled with lights (batches of 400) until the blob passes 8 MiB; `blob.read` returns it whole in 4 MiB pieces and it parses as `scct.map-authoring`; `blob.free` deletes it; `..\library` is refused; `undo.steps` takes the fillers back |
 | `map.save` / `map.new` / `map.open` | `Packages\MapsEd\McpProbeD.sdc` written, `dirty` false; the new map lacks the piece; the reopened map has it |
 | `design.register` (on the saved map) | `registered` 1, listed by `design.pieces` and in `library.json` under the map's key; again 0; `design.unregister` removes it |

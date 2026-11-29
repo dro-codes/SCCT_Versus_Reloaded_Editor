@@ -170,7 +170,9 @@
     <ClInclude Include="PlanRender.h" />
     <ClInclude Include="RecoveryReportModel.h" />
     <ClInclude Include="resource.h" />
+    <ClInclude Include="ViewOverlay.h" />
     <ClInclude Include="Tools\Common.h" />
+    <ClInclude Include="Tools\LiveGes.h" />
     <ClInclude Include="Importers\Authoring.h" />
     <ClInclude Include="Importers\Common.h" />
     <ClInclude Include="Importers\Csv.h" />
@@ -193,6 +195,7 @@
     <ClInclude Include="..\Reloaded.Editor\MapAuthoringModel.h" />
     <ClInclude Include="..\Reloaded.Editor\MapDesignModel.h" />
     <ClInclude Include="..\Reloaded.Editor\McpBridgeModel.h" />
+    <ClInclude Include="..\Reloaded.Editor\McpGeScanModel.h" />
     <ClInclude Include="..\Reloaded.Editor\McpGuardModel.h" />
     <ClInclude Include="..\Reloaded.Editor\McpPlanModel.h" />
     <ClInclude Include="..\Reloaded.Editor\ObjectivePlayersModel.h" />

@@ -51,5 +51,10 @@ namespace Workflow::Editor
     // GE ADD for an element ("ZL", "HOH", "PIPE", "LADDER", "FENCE", "POLE",
     // "LG"), points as the Map Design element tool orders them.
     Json AddGeometricEvent(const std::string& command, const Json& points);
+    // GE DELETE: deletes the user's GE-mode selection (the bridge cannot
+    // select a GE or see which is selected).
     Json DeleteGeometricEvent();
+    // A viewport camera (LevelSnapshot::Perspective::camera) as view.screenshot
+    // reports it: {location, rotation, mode, FovAngle?, OrthoZoom?}.
+    Json ViewportCamera(uintptr_t camera);
 }

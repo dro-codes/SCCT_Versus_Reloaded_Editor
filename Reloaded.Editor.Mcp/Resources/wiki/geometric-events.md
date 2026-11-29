@@ -159,13 +159,14 @@ Point ordering:
 Masks:
 - `geTriggers[{id, toggle, geMask}]` creates `SGETrigger`s.
 - The starting mask is the Level Properties `GEActivationMask`, written by `map_settings`.
-- **Deleting is backed:** `ge.delete` removes the geometric event currently **selected in GE mode** (select it there first) in one Undo step — call it via `workflow_request` (op `ge.delete`). The stock editor exposes no console command to select a specific GE or to list all of them, so which GE gets deleted stays a GE-mode choice.
+- **Deleting:** no tool deletes a GE by itself. The bridge op `ge.delete` (`workflow_request`) runs the editor's GE DELETE, which deletes whatever GEs **the user has selected** in GE mode: the bridge can neither select a GE nor see the selection. Ask the user to select the GE, then run it, and compare `map_query` `what:"ges"` before and after to report which GEs went (scct://docs/tool-reference, Deleting a GE). Whether Undo brings a GE back is not confirmed yet.
 - Assigning GE IDs is not backed: it is the GE-mode / right-click `Set GE ID` action only; do it by hand.
 
 Fences:
 - A fence also needs `bClimbable` on its texture. Set it with an `object.set` on the texture through `workflow_request`, or by hand, then save that (map-owned) package.
 
 Checking:
-- `map_query what:"ges"` lists GEs where the editor can report them.
+- `map_query what:"ges"` lists every GE in the map, stock and placed by hand, read from the editor's map export (`box`, `kinds`). A GE's `index` is its place in that export, not an ID; `hash` names the same GE in every read.
+- `view_screenshot` with `overlay:["ges"]` draws every GE on the screenshot with its kind; `plan_render` draws them on the plan.
 - `map_validate` checks every GE against the measurements above. It uses floors traced live, or read from the blockout pieces offline.
 - Rules: `ge.points`, `ge.ledge-height`, `ge.ledge-reach`, `ge.obstacle`, `ge.pull-up`, `ge.ledge-length`, `ge.fence-height`, `ge.fence-recommended`, `ge.fence-climbable`, `ge.hoh-clearance`, `ge.ladder-bars`, `ge.zipline-hang`, `ge.zipline-clearance`, `ge.zipline-slope`, `ge.point-order`

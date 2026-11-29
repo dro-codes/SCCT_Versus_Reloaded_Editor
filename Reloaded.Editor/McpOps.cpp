@@ -552,10 +552,12 @@ void RegisterCore()
     });
     Add("scene.trace",[](const Json& q)->Json{return {{"hits",Editor::TraceSegments(q.at("segments"))}};});
     Add("props.copy",[](const Json& q)->Json{return Editor::CopyActorProperties(Identity(q.at("actor")));});
+    // ge.list: Map Design's records of the elements it placed (ge.add keeps
+    // none). ge.scan (McpLifecycle.cpp) reads every GE in the map.
     Add("ge.list",[](const Json&)->Json
     {
         return {{"elements",WorkflowTools::DesignElements()},
-                {"note","Only the geometric events Map Design or the bridge added are listed: the editor keeps no list RE+ can read."}};
+                {"note","Only the geometric events Map Design recorded are listed; ge.scan lists every GE in the map, stock and hand-placed."}};
     });
     Add("mcp.sidecar.get",[](const Json&)->Json{return {{"sidecar",WorkflowTools::McpSidecar()}};});
 

@@ -7,6 +7,8 @@
 #include "../Reloaded.Editor.Mcp/BridgeClient.h"
 #include "../Reloaded.Editor.Mcp/Tools/Common.h"
 #include "../Reloaded.Editor.Mcp/Embedded.h"
+#include "../Reloaded.Editor.Mcp/ImageCodec.h"
+#include "../Reloaded.Editor/McpGeScanModel.h"
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -296,6 +298,68 @@ void Screenshot()
     const auto* call=h.fake.Last("view.screenshot");
     Check(call->args.at("frame").size()==1 && call->args.at("frame")[0].at("path")=="MyLevel.PlayerStart0" && call->args.at("maxEdge")==640,"preset frames the spy starts");
     Check(!shot.at("structuredContent").contains("png"),"no base64 in structured content");
+}
+// Every GE of the map: ge.scan over a map export with several kinds (the
+// editor's own scan, McpGeScanModel.h), Map Design's records laid over it, an
+// older editor's ge.list, the live plan and the screenshot overlay.
+const char* kGeExport="Begin Map\nBegin Actor Class=LevelInfo Name=LevelInfo0\nEnd Actor\nBegin Surface\nEnd Surface\nBegin GE\n"
+    "GE ADD LG X1=-256.000000 Y1=512.000000 Z1=208.000000 X2=256.000000 Y2=512.000000 Z2=208.000000\n"
+    "GE ADD LADDER X1=0 Y1=300 Z1=0 X2=0 Y2=300 Z2=320 X3=0 Y3=332 Z3=0\n"
+    "GE ADD ZL X1=1000 Y1=0 Z1=600 X2=3000 Y2=0 Z2=300\n"
+    "GE ADD PIPE X1=40 Y1=40 Z1=0 X2=40 Y2=40 Z2=512 X3=40 Y3=72 Z3=0\n"
+    "GE ADD FENCE X1=0 Y1=-900 Z1=96 X2=256 Y2=-900 Z2=96\n"
+    "End GE\nEnd Map\n";
+void Ges()
+{
+    Harness h;
+    auto scan=[](const Json& args,const CallOptions&){return GeScan::Scan(kGeExport,args);};
+    h.fake.On("ge.scan",scan);
+    h.fake.On("ge.list",Json{{"elements",Json::array({
+        {{"kind","Ladder"},{"points",{{0,300,0},{0,300,320},{0,332,0}}},{"members",Json::array({{{"path","MyLevel.Brush4"},{"class","Engine.Brush"}}})},{"command","GE ADD LADDER ..."}},
+        {{"kind","Pole"},{"points",{{900,900,0},{900,900,400}}},{"members",Json::array()},{"command","GE ADD POLE ..."}}})}});
+    auto all=h.Call("map_query",{{"what","ges"}});
+    const auto& s=all.at("structuredContent");
+    Check(all.at("isError")==false && s.at("source")=="ge.scan" && s.at("total")==5 && s.at("ges").size()==5 && s.at("counts").at("LADDER")==1,"every GE of the export");
+    Check(h.fake.Last("ge.scan")->args==Json{{"max",500}},"limit is ge.scan's max");
+    Check(s.at("ges")[1].at("design").at("members")[0].at("path")=="MyLevel.Brush4" && !s.at("ges")[0].contains("design"),"Map Design's record on the GE it placed");
+    Check(s.at("designRecords").at("missing")[0].at("kind")=="Pole" && Text(all).find("Map Design placed 1 of them (design). 1 Map Design record matches no GE")!=std::string::npos,"a record whose GE is gone");
+    Check(Text(all).find("The map has 5 GEs: 1 fence (FENCE), 1 ladder (LADDER), 1 ledge (LG)")!=std::string::npos && Text(all).find("not an ID")!=std::string::npos,"counts by kind, and indexes are no IDs");
+    auto some=h.Call("map_query",{{"what","ges"},{"kinds",{"zipline","LG"}},{"box",{{"min",{-1000,-1000,0}},{"max",{4000,1000,1000}}}},{"limit",1}});
+    const auto& t=some.at("structuredContent");
+    const auto* asked=h.fake.Last("ge.scan");
+    Check(asked->args.at("kinds")==Json::array({"zipline","LG"}) && asked->args.at("max")==1 && asked->args.at("box").at("max")[0]==4000,"box, kinds and limit go to ge.scan");
+    Check(t.at("matched")==2 && t.at("returned")==1 && t.at("truncated")==true && !t.at("designRecords").contains("missing") && Text(some).find("Showing the first 1")!=std::string::npos,
+          "a filtered, capped read calls no record missing");
+    // An editor without ge.scan: Map Design's records only, and it says so.
+    h.fake.Clear("ge.scan");
+    auto old=h.Call("map_query",{{"what","ges"},{"kinds",{"pole"}}});
+    Check(old.at("isError")==false && old.at("structuredContent").at("source")=="ge.list" && old.at("structuredContent").at("partial")==true && old.at("structuredContent").at("total")==2 &&
+          old.at("structuredContent").at("ges").size()==1 && old.at("structuredContent").at("ges")[0].at("kind")=="POLE" && Text(old).find("no ge.scan")!=std::string::npos,"ge.list in its place");
+    h.fake.On("ge.scan",scan);
+    // The live plan draws them all.
+    h.fake.On("design.scene",Json::array({{{"path","MyLevel.Brush3"},{"class","Engine.Brush"},{"csg",2},{"edges",{{{-512,-1024,0},{512,1024,512}}}}}}));
+    auto plan=h.Call("plan_render");
+    Check(plan.at("isError")==false && plan.at("structuredContent").at("ges").at("drawn")==5 && Text(plan).find("1 piece, 0 actors, 5 GEs")!=std::string::npos,"plan_render draws every GE");
+    // The screenshot, with every GE the camera saw drawn on it: a top view
+    // four units a pixel, centred on (0, 300).
+    Image::Rgba dark(320,240,{10,10,10,255});
+    const Json camera{{"location",{0,300,4000}},{"rotation",{-16384,0,0}},{"mode",13},{"FovAngle",90},{"OrthoZoom",19200}};
+    h.fake.On("view.screenshot",Json{{"png",Bridge::Base64(Image::EncodePng(dark))},{"mimeType","image/png"},{"width",320},{"height",240},{"viewport","top"},{"camera",camera}});
+    auto drawn=h.Call("view_screenshot",{{"viewport","top"},{"overlay",{"ges"}}});
+    const auto& o=drawn.at("structuredContent");
+    Check(drawn.at("isError")==false && o.at("overlay").at("drawn")==3 && o.at("overlay").at("offscreen")==2 && o.at("overlay").at("total")==5 && o.at("camera")==camera,
+          "three GEs in view, two outside, and the camera in the result");
+    Check(h.fake.Last("ge.scan")->args.at("max")==5000 && Text(drawn).find("with 3 GEs of the map's 5 drawn")!=std::string::npos,"every GE is read; the text says how many were drawn");
+    const auto picture=Image::DecodePng(Bridge::Unbase64(drawn.at("content")[1].at("data").get<std::string>()));
+    const auto* ledge=picture.At(130,173);
+    Check(picture.width==320 && ledge[0]>200 && ledge[1]>150 && ledge[2]<80 && picture.At(5,5)[0]==10,"the ledge in its colour, the rest as shot");
+    Check(h.Call("view_screenshot",{{"overlay",{"lights"}}}).at("isError")==true,"ges is the only overlay");
+    // An editor that reports no camera: the picture as shot, and why.
+    h.fake.Clear("view.screenshot");
+    h.fake.On("view.screenshot",Json{{"png","iVBORw0KGgo="},{"width",640},{"height",480},{"viewport","perspective"}});
+    auto plain=h.Call("view_screenshot",{{"overlay",{"ges"}}});
+    Check(plain.at("isError")==false && plain.at("content")[1].at("data")=="iVBORw0KGgo=" && plain.at("structuredContent").at("overlayError").get<std::string>().find("camera")!=std::string::npos,
+          "no camera, no overlay, the shot still comes back");
 }
 void Mutations()
 {
@@ -847,7 +911,7 @@ void Stub()
 }
 int main()
 {
-    try{Handshake();Errors();Batches();Lists();Status();Queries();Screenshot();Mutations();ActorsEdit();Escape();Resources();Approval();Cancellation();Launch();
+    try{Handshake();Errors();Batches();Lists();Status();Queries();Screenshot();Ges();Mutations();ActorsEdit();Escape();Resources();Approval();Cancellation();Launch();
         OutputSchemas();UndoStack();CancelLaunch();ChangeNotices();Hints();OpsDoc();Stub();}
     catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
     std::cout<<"McpServer passed\n";

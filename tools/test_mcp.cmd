@@ -25,6 +25,10 @@ cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpRecoverModel
 if not "%errorlevel%"=="0" goto failed
 "%TEMP%\McpRecoverModelTests.exe"
 if not "%errorlevel%"=="0" goto failed
+cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpGeScanModelTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpGeScanModelTests.exe"
+if not "%errorlevel%"=="0" goto failed
+"%TEMP%\McpGeScanModelTests.exe"
+if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\MapCheckJsonModelTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\MapCheckJsonModelTests.exe"
 if not "%errorlevel%"=="0" goto failed
 "%TEMP%\MapCheckJsonModelTests.exe"
@@ -56,6 +60,10 @@ if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\PlanRenderTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\PlanRenderTests.exe"
 if not "%errorlevel%"=="0" goto failed
 "%TEMP%\PlanRenderTests.exe"
+if not "%errorlevel%"=="0" goto failed
+cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\ViewOverlayTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\ViewOverlayTests.exe"
+if not "%errorlevel%"=="0" goto failed
+"%TEMP%\ViewOverlayTests.exe"
 if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\GridPlanModelTests.cpp Reloaded.Editor\WorkflowModel.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\GridPlanModelTests.exe"
 if not "%errorlevel%"=="0" goto failed

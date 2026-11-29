@@ -6,6 +6,7 @@
 // (SpecTools.cpp): the same wiki defaults, checks and wiring, and one Undo
 // step per call.
 #include "Common.h"
+#include "LiveGes.h"
 #include "../LevelSpecModel.h"
 
 namespace Mcp
@@ -334,19 +335,40 @@ namespace
         }
     }
     // geometric_events: GEs are added to the spec's list (one with an id
-    // updates that GE), never replacing it, since the bridge cannot delete one.
+    // updates that GE), never replacing it. Nothing here deletes a GE: the
+    // bridge's ge.delete deletes the user's GE-mode selection, so an agent
+    // calls it by name only once the user has selected the GE
+    // (scct://docs/tools).
     void AddGes(ToolContext&, const Json& a, Json& spec, const Json&, Json&, Json&)
     {
         if (Has(a, "ges")) spec["ges"] = MergeList(spec.value("ges", Json::array()), List(a, "ges"), "id");
     }
+    // The spec's GEs, each with inMap: the index of the live GE it matches
+    // (ge.scan's export order), or false when the map has no such GE.
+    Json SpecInMap(Json spec, const Json& live)
+    {
+        if (!spec.is_array() || !live.is_object() || live.value("source", std::string()) != "ge.scan" || live.value("truncated", true)) return spec;
+        std::vector<Ge::Shape> shapes;
+        for (const auto& ge : live.value("ges", Json::array())) shapes.push_back(Ge::ShapeOf(ge));
+        const auto ges = live.value("ges", Json::array());
+        for (auto& entry : spec)
+        {
+            if (!entry.is_object()) continue;
+            const auto shape = Ge::ShapeOf(entry);
+            entry["inMap"] = false;
+            for (size_t i = 0; i < shapes.size(); ++i)
+                if (Ge::Same(shape, shapes[i])) { entry["inMap"] = ges[i].value("index", i); break; }
+        }
+        return spec;
+    }
     void ListAfter(ToolContext& c, Json& report)
     {
-        try { report["geList"] = Call(c, "ge.list"); }
+        try { report["geList"] = LiveGes(c, {{"max", 200}}); }
         catch (const std::exception& e) { report["geList"] = {{"error", e.what()}}; }
     }
     ToolResult ListGes(ToolContext& c)
     {
-        const auto listed = Call(c, "ge.list");
+        const auto live = LiveGes(c);
         Json spec = Json::array();
         try
         {
@@ -355,10 +377,9 @@ namespace
             if (sidecar.is_object() && sidecar.contains("spec") && sidecar.at("spec").is_object()) spec = sidecar.at("spec").value("ges", Json::array());
         }
         catch (const std::exception&) {}
-        const auto elements = listed.is_object() ? listed.value("elements", Json::array()) : listed;
-        const auto summary = "The map has " + Count(elements.is_array() ? elements.size() : 0, "GE") + " that Map Design or this server added (the editor keeps no list of others), and its level spec " +
-                             Count(spec.size(), "GE") + ". Nothing changed.";
-        return Ok({{"summary", summary}, {"listed", listed}, {"spec", spec}, {"created", Json::array()}, {"changed", Json::array()}, {"warnings", Json::array()}, {"undo", Json()},
+        spec = SpecInMap(spec, live);
+        const auto summary = GeSummary(live) + " The level spec has " + Count(spec.size(), "GE") + ". Nothing changed.";
+        return Ok({{"summary", summary}, {"listed", live}, {"spec", spec}, {"created", Json::array()}, {"changed", Json::array()}, {"warnings", Json::array()}, {"undo", Json()},
                    {"next", Json::array({Next("map_validate", "Check the GEs against the wiki's measurements.", {{"include", Json::array({"wiki"})}, {"rules", Json::array({"ge"})}})})}},
                   summary);
     }
@@ -534,9 +555,9 @@ namespace
             t.title = "Add ledges, pipes, ladders and wires";
             t.description =
                 "Geometric events, the ledges, pipes and wires players climb (scct://wiki/geometric-events), checked against the wiki's measurements. With no ges, "
-                "geTriggers or remove it only lists the GEs.\n"
+                "geTriggers or remove it only lists every GE in the map, stock ones too, and the spec's.\n"
                 "- ges [{id, kind: ledge|hoh|pipe|ladder|zipline|fence|pole, points}]: two points along the edge; three for pipe and ladder (bottom, top, the side "
-                "climbed from). They are added to the spec's list; the bridge cannot delete a GE (delete it in GE mode).\n"
+                "climbed from). They are added to the spec's list. This tool never deletes a GE: ge.delete deletes only what the user selected in GE mode.\n"
                 "- geTriggers [{id, toggle, geMask, at}]: SGETriggers";
             t.fields = {{"ges", {"ges"}, "", "id", false},
                         {"geTriggers", {"geTriggers"}, ""}};

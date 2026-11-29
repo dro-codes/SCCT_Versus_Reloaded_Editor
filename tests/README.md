@@ -893,20 +893,22 @@ the built header with the Python script's output.
 | `McpPlanModelTests` | `mcp.plan` checks: section order, `$bind` pointers, single ops wrapped as plans, refused ops. |
 | `McpOpCoverageTests` | Every op the editor answers has a policy row, and every row names an op the editor answers (it reads the DLL's sources). The bridge's refusals in `Reloaded.Editor/McpSafetyModel.h`: map-owned packages for imports and Map JSON `texture`/`save`, release folders inside `Releases`, the work folder and `WriteRoots`, and `exec`'s deny list read word by word as the console reads it, with its `FILE=`, `PACKAGE=` and one-command rules. The dialog watchdog's button (by control id, translated labels, OK only alone, closed when none is safe). No DLL source calls `std::min`/`std::max` while `windows.h`'s macros are live, and every Level Properties name the level spec compiler writes is one `settings.edit` accepts. |
 | `McpRecoverModelTests` | `map.recover`'s pure part (`Reloaded.Editor/McpRecoverModel.h`): the source and destination a request names (bare names, `Packages\...`, full paths, `..` folded), the compiled-map test `map.open` refuses by, every file a recovery writes and a free name when one is taken, imported packages nothing installed provides, the request's checks (`recoverLights` defaulting to `[MapRecovery] RecoverLights`), one progress message per change of stage or percent, and the replies (counts, including what RE+ 2.9 left out or stood in for and where the stripped lights came from, rows capped at `maxRows`, categories, the dry run). Also run by `tools\test_workflow_tools.cmd`. |
+| `McpGeScanModelTests` | `ge.scan`'s pure part (`Reloaded.Editor/McpGeScanModel.h`): `GE ADD` lines read from a map export's top-level `Begin GE` blocks only (not from actor text or nested blocks), any case and key order, malformed lines counted as unparsed with examples, the hash that names a GE in every scan, the `box` (a point inside or the line through it), `kinds` (GE ADD words or spec names) and `max` filters, and the counts. Also run by `tools\test_workflow_tools.cmd`. |
 | `MapCheckJsonModelTests` | Map Check rows and summary as JSON (`mapcheck.run`). |
 | `McpProtocolModelTests` | JSON-RPC messages, protocol version negotiation, capabilities, tool and resource JSON, argument checking against schemas. |
-| `McpServerTests` | The server over strings against a FakeBridge: handshake, lists, the session, query and escape tools, resources, prompts, progress, approval, busy and stale replies, cancellation, launch and restart. |
+| `McpServerTests` | The server over strings against a FakeBridge: handshake, lists, the session, query and escape tools, resources, prompts, progress, approval, busy and stale replies, cancellation, launch and restart. GEs from a fixture map export with several kinds through `map_query what:"ges"` (filters, Map Design's records, an older editor's `ge.list`), `plan_render` and `view_screenshot overlay:["ges"]`. |
 | `LevelSpecModelTests` | Spec shape checks with JSON pointers, and `Resources/schemas/level-spec.schema.json` equal to the schema the code checks (`--write-schema` rewrites it). |
 | `LevelSpecCompilerTests` | The Versus starter's pieces equal to Map Design's, every section's wiki defaults, plan order, the Map JSON documents, `$bind` shapes, incremental builds, diagnostics at JSON pointers for values the editor cannot take (such as an SMagicEvent delay beyond a day), and the golden plan and render in `tests/mcp/golden` (`--write-golden` rewrites them). |
 | `LevelRulesModelTests` | Every rule in the catalogue has a failing fixture (and all but the summary a passing one), cites a wiki page with a digest, and has the right draft and release severities. |
-| `GeometricEventModelTests` | GE kinds, point order and the wiki's measurements. |
+| `GeometricEventModelTests` | GE kinds, point order and the wiki's measurements; one GE recognised as a spec entry, a Map Design record and a scanned GE, and Map Design's records laid over a scan. |
 | `ImageCodecTests` | PNG (every colour type), BMP and TGA decoding against `tests/mcp/fixtures/*.rgba`, inflate and gzip, PNG encoding round trips. |
 | `PlanRenderTests` | Plan size, colours at known points, the golden starter render. |
+| `ViewOverlayTests` | `view_screenshot`'s GE overlay (`Reloaded.Editor.Mcp/ViewOverlay.h`): the camera `view.screenshot` reports, rotator axes (left-handed, Z up), perspective and top-view projection at any picture size, segments cut at the near plane and to the picture, and GEs drawn with labels into a PNG. |
 | `GridPlanModelTests` | The grid legend, rectangle decomposition, doorways and the golden `grid-basic` spec. |
 | `BrushImportModelTests` | Hammer and Quake brushes clipped to polygons that pass the editor's own polygon check and wind outward. |
 | `ImportersTests` | Every importer on `tests/mcp/fixtures`; each result is a valid spec that compiles with no errors. `--render <dir>` writes the plans as PNGs. |
 | `McpRecoverToolsTests` | Recovering compiled maps: the Recovery Report's categories (each one `Reloaded.Editor/MapRecovery.cpp` writes, in its geometry and light passes too, is explained; a "More" row names no actor), the menu's default names (made map names from any source), `tests/mcp/fixtures/Recovery.txt` and RE+ 2.9's `Recovery-2.9.txt` (stood-in rows, the lights the cook stripped) read back, also in the ANSI code page; `map_recover` against a FakeBridge (the preflight and its busy budget, dry runs, progress and heartbeats, every refusal, cancels and dialogs as the editor reports them, a cancel sent to the bridge), `map_file open` of a compiled map (by path, a bare name, or the bridge's refusal), `workflow_request` refusing `map.recover` alone and in a plan, and `map_query what:"recovery"` with and without the editor. |
-| `McpSpecToolsTests` | `level_spec_validate`, `level_build` and the intent tools on all five examples, against a FakeBridge that runs plans as the editor does. |
+| `McpSpecToolsTests` | `level_spec_validate`, `level_build` and the intent tools on all five examples, against a FakeBridge that runs plans as the editor does. `geometric_events` lists the stock GEs of the FakeBridge's map export beside the spec's and never deletes one; `map_validate` measures every scanned GE. |
 | `McpMediaToolsTests` | The media and import tools: frame sampling and scene picking, grids and palettes, `image_convert`, OBJ to ASE, `import_to_spec`, `assets_import`. Video extraction runs only when ffmpeg is on `PATH` (the last line says with or without ffmpeg). |
 | `McpReleaseToolsTests` | The `release` tool against a temporary game folder with a real MapsEd import table and a compressed `<Map>-i.utc`. |
 | `PromptsTests` | The embedded files, every prompt filled, and every tool name and rule id the digests and prompts cite. |
@@ -935,10 +937,20 @@ the handshake and protocol mismatch, a second client, refused and blocked ops,
 labels in Undo History and the call history file, dry runs, `stale`, `busy` under
 a modal dialog, a failing plan rolled back with no Undo step, two-step plans as
 one Undo step, `undo.call`, `spec.material`, `build.all`, `mapcheck.run`,
-`ge.add`, screenshots over 256 px, an export over 8 MiB read back through blobs,
+`ge.add`, screenshots over 256 px (with their camera), an export over 8 MiB read back through blobs,
 the `map.new`/`map.save`/`map.open` round trip, `design.register`, approval
 (approve, cancel, client cancel, busy while the review is open), Disconnect and
 turning the server off and on.
+
+`-McpGeUndo` adds spike S1 to that section: `ge.scan` counts the GEs of the
+probe's new map, `ge.add` makes a ledge, `ge.scan` again, then the editor's
+own `TRANSACTION UNDO` and a last `ge.scan`. It requires that the scan sees
+the new ledge (by its hash) and records the three counts, the export times
+and whether Undo took the ledge back (`mcp_ge_undo` in the probe's log).
+
+```powershell
+./tools/run_native_map_recovery_test.ps1 -EditorDll ./bin/Reloaded.Editor.dll -McpBridgeOnly -McpGeUndo
+```
 
 `-McpRecoverSource <compiled .sdc>` runs `map.recover` over the same pipe
 instead, on a copy of that map in the disposable `Packages\Maps`: `map.open`

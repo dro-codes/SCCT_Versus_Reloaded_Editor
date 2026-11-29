@@ -16,6 +16,9 @@ param(
     [string]$OptimiseExtraMap,
     # Only the MCP bridge section (tests/McpBridgeNativeNotes.md).
     [switch]$McpBridgeOnly,
+    # With the MCP bridge section (implies McpBridgeOnly): spike S1, whether
+    # the editor's Undo takes back a GE ge.add made, counted with ge.scan.
+    [switch]$McpGeUndo,
     # Only map.recover over the bridge, on this compiled map (copied into the
     # disposable Packages\Maps): map.open refused, refusals and dry runs, a
     # cancel at an early stage, then a real recovery and its report. A large
@@ -57,6 +60,10 @@ param(
     [ValidateRange(0, 10)][int]$CancelAtStage = -1
 )
 $ErrorActionPreference = 'Stop'
+if ($McpGeUndo) {
+    if ($McpRecoverSource) { throw 'McpGeUndo runs in the MCP bridge section, not with McpRecoverSource.' }
+    $McpBridgeOnly = [switch]$true
+}
 if ($McpRecoverSource) {
     if ($SourceMap -or $GenerateFixture -or $ReopenOnly) { throw 'McpRecoverSource is the source map of its own test.' }
     $SourceMap = $McpRecoverSource
@@ -167,6 +174,7 @@ stair_smooth_only=$([int][bool]$StairSmoothOnly)
 optimise_only=$([int][bool]$OptimiseAssetsOnly)
 mcp_bridge_only=$([int][bool]($McpBridgeOnly -or $McpRecoverSource))
 mcp_recover_source=$(if ($McpRecoverSource) { $inputMap } else { '' })
+mcp_ge_undo=$([int][bool]$McpGeUndo)
 import_baseline=$([int][bool]$ImportBaseline)
 reopen_only=$([int][bool]$ReopenOnly)
 root_outside=$([int][bool]$RootOutside)

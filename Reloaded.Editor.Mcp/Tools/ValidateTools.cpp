@@ -1,6 +1,7 @@
 // Checking a map against the wiki: map_validate, over the open map or a level
 // spec compiled offline. The rules themselves are LevelRulesModel.h.
 #include "Common.h"
+#include "LiveGes.h"
 #include "../Embedded.h"
 #include "../LevelRulesModel.h"
 #if !defined(RE_MCP_STANDALONE) && __has_include("../LevelSpecCompiler.h")
@@ -38,6 +39,39 @@ namespace
             sources[key] = op + " failed: " + e.what();
         }
         catch (const std::exception& e) { sources[key] = op + " failed: " + e.what(); }
+        return Json();
+    }
+    // The live map's GEs for the GE rules: every GE ge.scan finds, stock and
+    // placed by hand, of the kinds the rules measure (an older editor's
+    // ge.list records otherwise); sources says what was read and left out.
+    Json ScannedGes(ToolContext& c, Json& sources)
+    {
+        try
+        {
+            const auto live = LiveGes(c, {{"max", static_cast<long long>(GeScan::kMaxGes)}});
+            Json ges = Json::array();
+            std::map<std::string, size_t> unknown;
+            for (const auto& ge : live.value("ges", Json::array()))
+                if (Ge::ShapeOf(ge).kind) ges.push_back(ge);
+                else ++unknown[ge.value("kind", std::string("?"))];
+            std::string note = live.value("source", std::string()) + ": " + Count(ges.size(), "GE") + " measured";
+            if (live.value("partial", false)) note += " (only those Map Design recorded: this editor has no ge.scan)";
+            if (live.value("truncated", false)) note += ", the first " + std::to_string(live.value("returned", size_t{0})) + " of " + std::to_string(live.value("total", size_t{0}));
+            if (!unknown.empty())
+            {
+                std::vector<std::string> kinds;
+                for (const auto& [kind, n] : unknown) kinds.push_back(std::to_string(n) + " " + kind);
+                note += "; not measured, of kinds the rules do not know: " + Join(kinds);
+            }
+            sources["ges"] = note;
+            return ges;
+        }
+        catch (const Bridge::Error& e)
+        {
+            if (e.code == Bridge::Code::NotConnected || e.code == Bridge::Code::Busy || e.code == Bridge::Code::Timeout) throw;
+            sources["ges"] = std::string("ge.scan failed: ") + e.what();
+        }
+        catch (const std::exception& e) { sources["ges"] = std::string("ge.scan failed: ") + e.what(); }
         return Json();
     }
     // Every live actor with the properties the rules read, a page at a time.
@@ -357,7 +391,7 @@ namespace
                 extra["level"] = Optional(c, sources, "level", "settings.inspect");
                 extra["spawns"] = Optional(c, sources, "spawns", "design.spawns");
             }
-            Json ges = include.count("wiki") || include.count("design") ? Optional(c, sources, "ges", "ge.list") : Json();
+            Json ges = include.count("wiki") || include.count("design") ? ScannedGes(c, sources) : Json();
             if (include.count("release")) extra["mapSettings"] = Optional(c, sources, "mapSettings", "mapsettings.get");
             Json library, elements;
             if (include.count("design")) library = LibraryPieces(c, sources, elements);

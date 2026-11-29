@@ -3565,8 +3565,8 @@ namespace
         return true;
     }
 
-    bool ExportMapText(void* editor, void* output, const std::filesystem::path& path,
-                       std::string& text, std::string& error)
+    // MAP EXPORT of the open map into path; the caller reads the file.
+    bool ExportMapTo(void* editor, void* output, const std::filesystem::path& path, std::string& error)
     {
         // Native UStrProperty::ExportText formats into 1024 bytes. Some maps
         // repeat every actor's group in LevelInfo.VisibleGroups, overflowing
@@ -3635,7 +3635,13 @@ namespace
             error = "The editor rejected: " + command;
             return false;
         }
-        return ReadTextFile(path, text, error);
+        return true;
+    }
+
+    bool ExportMapText(void* editor, void* output, const std::filesystem::path& path,
+                       std::string& text, std::string& error)
+    {
+        return ExportMapTo(editor, output, path, error) && ReadTextFile(path, text, error);
     }
 
     bool WriteTextFile(const std::filesystem::path& path, const std::string& text, std::string& error)
@@ -5405,6 +5411,18 @@ bool MapRecovery::RecoverToSource(const std::filesystem::path& source,
 bool MapRecovery::Running()
 {
     return g_recoveryRunning;
+}
+
+bool MapRecovery::ExportMapFile(const std::filesystem::path& path, std::string& error)
+{
+    void* editor = *reinterpret_cast<void**>(kGEditor);
+    void* output = *reinterpret_cast<void**>(kGWarn);
+    if (!editor || !output)
+    {
+        error = "The editor is not ready to export the map.";
+        return false;
+    }
+    return ExportMapTo(editor, output, path, error);
 }
 
 extern "C" __declspec(dllexport) int __cdecl ReloadedRecoverMapToSource(

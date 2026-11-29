@@ -118,7 +118,7 @@ namespace Mcp::Bridge
             {"authoring.export", P::Read, true}, {"authoring.preview", P::Read, true}, {"assets.search", P::Read, true},
             {"view.screenshot", P::Read, true}, {"view.capture", P::Read, true}, {"view.restore", P::Read, true},
             {"mapcheck.run", P::Read, true}, {"lighting.budget", P::Read, true}, {"scene.trace", P::Read, true},
-            {"ge.list", P::Read, true}, {"object.inspect", P::Read, true}, {"mapsettings.get", P::Read, true},
+            {"ge.list", P::Read, true}, {"ge.scan", P::Read, true}, {"object.inspect", P::Read, true}, {"mapsettings.get", P::Read, true},
             {"mcp.sidecar.get", P::Read, true}, {"props.copy", P::Read, true}, {"design.pieces", P::Read, true},
             {"design.scene", P::Read, true}, {"design.grid", P::Read, true}, {"design.view", P::Read, true},
             {"design.bspowners", P::Read, true}, {"design.builds", P::Read, true}, {"design.spawns", P::Read, true},

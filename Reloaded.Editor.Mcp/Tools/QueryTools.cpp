@@ -1,10 +1,12 @@
 // Reading the map: map_query, view_screenshot, plan_render.
 #include "Common.h"
+#include "LiveGes.h"
 #include "../Embedded.h"
 #include "../RecoveryReportModel.h"
 #include <set>
 #if !defined(RE_MCP_STANDALONE) && __has_include("../PlanRender.h")
 #include "../PlanRender.h"
+#include "../ViewOverlay.h"
 #define RE_MCP_RENDER 1
 #endif
 #if !defined(RE_MCP_STANDALONE) && __has_include("../LevelSpecCompiler.h")
@@ -325,8 +327,12 @@ namespace
         }
         if (what == "ges")
         {
-            const auto ges = Call(c, "ge.list");
-            return Ok(ges, "Geometric events (ledges, pipes, ladders, ziplines, fences, poles) that Map Design or MCP added. The wiki: geometric-events.");
+            Json args{{"max", limit}};
+            for (const char* key : {"box", "kinds"}) if (Has(a, key)) args[key] = a.at(key);
+            const auto ges = LiveGes(c, args);
+            std::string text = GeSummary(ges);
+            if (ges.value("source", std::string()) == "ge.scan") text += " index is the place in the map export, not an ID: match GEs across reads by hash.";
+            return Ok(ges, text + " The wiki: geometric-events.");
         }
         if (what == "spec")
         {
@@ -363,17 +369,73 @@ namespace
             if (frame.empty()) return Fail("Nothing in the map matches preset " + preset + ".");
         }
         if (!frame.empty()) q["frame"] = frame;
+        const auto overlay = Strings(a, "overlay");
+        for (const auto& o : overlay)
+            if (o != "ges") return Fail("overlay takes \"ges\" (the map's geometric events, drawn with kind labels).");
         const auto shot = Call(c, "view.screenshot", q, {}, false, 120000);
         ToolResult r;
         r.structured = {{"viewport", shot.value("viewport", q.at("viewport"))}, {"width", shot.value("width", 0)}, {"height", shot.value("height", 0)},
                         {"framed", frame.size()}, {"preset", preset}};
+        if (shot.contains("camera")) r.structured["camera"] = shot.at("camera");
+        auto png = shot.value("png", std::string());
+        std::string drawn;
+        if (!overlay.empty())
+        {
+#ifdef RE_MCP_RENDER
+            try
+            {
+                // Every GE: the camera decides which show.
+                const auto ges = LiveGes(c, {{"max", static_cast<long long>(GeScan::kMaxGes)}}, false);
+                Json stats;
+                png = Bridge::Base64(Overlay::DrawGesPng(Bridge::Unbase64(png), shot, ges.value("ges", Json::array()), stats));
+                stats["source"] = ges.value("source", std::string());
+                stats["total"] = ges.value("total", size_t{0});
+                r.structured["overlay"] = stats;
+                drawn = ", with " + Count(stats.value("drawn", size_t{0}), "GE") + " of the map's " + std::to_string(ges.value("total", size_t{0})) + " drawn";
+            }
+            catch (const Bridge::Error& e)
+            {
+                if (e.code == Bridge::Code::NotConnected || e.code == Bridge::Code::Busy || e.code == Bridge::Code::Timeout) throw;
+                r.structured["overlayError"] = e.what();
+            }
+            catch (const std::exception& e) { r.structured["overlayError"] = e.what(); }
+#else
+            r.structured["overlayError"] = "This build has no renderer (PlanRender.h), so nothing is drawn on the picture.";
+#endif
+            if (r.structured.contains("overlayError")) drawn = " (no GEs drawn: " + r.structured.at("overlayError").get<std::string>() + ")";
+        }
         r.content.push_back(TextContent("Screenshot of the " + r.structured.at("viewport").get<std::string>() + " viewport, " + std::to_string(shot.value("width", 0)) + "x" +
-                                        std::to_string(shot.value("height", 0)) + (frame.empty() ? "" : ", framing " + Count(frame.size(), "actor")) + "."));
-        r.content.push_back(ImageContent(shot.value("png", std::string()), shot.value("mimeType", std::string("image/png"))));
+                                        std::to_string(shot.value("height", 0)) + (frame.empty() ? "" : ", framing " + Count(frame.size(), "actor")) + drawn + "."));
+        r.content.push_back(ImageContent(png, shot.value("mimeType", std::string("image/png"))));
         return r;
     }
 
     // ---------------------------------------------------------- plan_render
+    // Every GE of the live map as a plan line (kind ge-<ledge|hoh|...>), and
+    // what was drawn in scene.geScan; a failed read only notes why.
+    void AddGes(ToolContext& c, Json& scene)
+    {
+        try
+        {
+            const auto ges = LiveGes(c, {{"max", static_cast<long long>(GeScan::kMaxGes)}}, false);
+            size_t drawn = 0;
+            for (const auto& ge : ges.value("ges", Json::array()))
+            {
+                const auto& points = ge.value("points", Json::array());
+                if (!points.is_array() || points.size() < 2) continue;
+                const auto* kind = Ge::Find(ge.value("kind", std::string()));
+                scene["lines"].push_back({{"from", points[0]}, {"to", points[1]}, {"kind", std::string("ge-") + (kind ? kind->spec : "other")}});
+                ++drawn;
+            }
+            scene["geScan"] = {{"source", ges.value("source", std::string())}, {"total", ges.value("total", size_t{0})}, {"drawn", drawn}};
+        }
+        catch (const Bridge::Error& e)
+        {
+            if (e.code == Bridge::Code::NotConnected || e.code == Bridge::Code::Busy || e.code == Bridge::Code::Timeout) throw;
+            scene["geScan"] = {{"error", e.what()}};
+        }
+        catch (const std::exception& e) { scene["geScan"] = {{"error", e.what()}}; }
+    }
 #ifdef RE_MCP_RENDER
     // The live map as a render scene: design.scene's brushes and actors, with
     // every actor's TeamNumber (team colours), LocationName (zone labels), Tag
@@ -392,7 +454,9 @@ namespace
             if (e.code == Bridge::Code::NotConnected || e.code == Bridge::Code::Busy) throw;
         }
         catch (const std::exception&) {}
-        return Render::SceneFromLive(design, {{"actors", actors}});
+        auto scene = Render::SceneFromLive(design, {{"actors", actors}});
+        AddGes(c, scene);
+        return scene;
     }
 #else
     std::string ActorKind(const std::string& cls, const std::string& team)
@@ -439,6 +503,7 @@ namespace
             const auto team = teams.count(Lower(path)) ? teams[Lower(path)] : std::string();
             scene["actors"].push_back({{"id", path}, {"cls", cls}, {"position", item.value("position", Json::array({0, 0, 0}))}, {"kind", ActorKind(cls, team)}});
         }
+        AddGes(c, scene);
         return scene;
     }
 #endif
@@ -484,7 +549,15 @@ namespace
         const auto pieces = scene.value("pieces", Json::array()).size(), actors = scene.value("actors", Json::array()).size();
         ToolResult r;
         r.structured = {{"source", source}, {"pieces", pieces}, {"actors", actors}, {"diagnostics", diagnostics}};
-        std::string text = "Top-down plan of the " + source + " (" + Count(pieces, "piece") + ", " + Count(actors, "actor") + "; north is up, east right).";
+        std::string ges;
+        if (scene.contains("geScan"))
+        {
+            r.structured["ges"] = scene.at("geScan");
+            ges = scene.at("geScan").contains("error") ? ", GEs not read: " + scene.at("geScan").value("error", std::string())
+                                                       : ", " + Count(scene.at("geScan").value("drawn", size_t{0}), "GE");
+            scene.erase("geScan");
+        }
+        std::string text = "Top-down plan of the " + source + " (" + Count(pieces, "piece") + ", " + Count(actors, "actor") + ges + "; north is up, east right).";
         if (!diagnostics.empty()) text += " " + Count(diagnostics.size(), "diagnostic") + ", " + Count(errors, "error") + ": see diagnostics.";
 #ifdef RE_MCP_RENDER
         Json options = Object(a, "options");
@@ -587,16 +660,16 @@ void RegisterQueryTools(Registry& registry)
         t.title = "Read the map";
         t.description =
             "Reads the open map without changing it. what:\n"
-            "- summary: file, unsaved state, revision, actor counts by class, spawns per team, missions, objectives, security, cameras, quick notes.\n"
+            "- summary: file, unsaved state, revision, actor counts by class, spawns per team, missions, objectives, security, cameras, notes.\n"
             "- actors: live actors filtered by classes (IsA, any of), tags, names, near {at, radius}, box {min, max}, selected; fields [names] or \"all\" adds their "
             "values; paged by limit (default 200) and cursor (the previous result's next).\n"
             "- actor: one actor (path, name or {path, class}) with every editable value and its links (includeSchema: its property schema); these values are the "
             "before that actors_edit and map-changes updates must match.\n"
             "- level (Level Properties), schema (property schemas, enum choices, writability of classes), assets (loaded assets of kind matching query), wiring "
             "(Tag/Event links, with the unresolved ones), spawns, missions, security, cameras, lights, stages (story sectors), design (blockout brushes with "
-            "bounds), ges, spec (the level spec last applied).\n"
+            "bounds), ges (every GE: box, kinds), spec (the level spec last applied).\n"
             "- recovery: map_recover's Recovery Report for the open map or file (a recovered map or its Recovery.txt; offline): categories with what to do, "
-            "rows by category, limit (200) and offset.";
+            "rows by category, limit and offset.";
         t.inputSchema = S::Input(
             {{"what", S::Enum({"summary", "actors", "actor", "level", "schema", "assets", "wiring", "spawns", "missions", "security", "cameras", "lights", "stages", "design", "ges", "spec", "recovery"},
                               "What to read.")},
@@ -605,6 +678,7 @@ void RegisterQueryTools(Registry& registry)
              {"names", {{"type", "array"}, {"items", {{"type", "string"}}}}},
              {"near", S::Object({{"at", S::Vector3({})}, {"radius", {{"type", "number"}}}}, {"at", "radius"})},
              {"box", S::Object({{"min", S::Vector3({})}, {"max", S::Vector3({})}}, {"min", "max"})},
+             {"kinds", {{"type", "array"}}},
              {"selected", {{"type", "boolean"}}},
              {"fields", {{"anyOf", Json::array({{{"type", "array"}, {"items", {{"type", "string"}}}}, {{"type", "string"}, {"enum", {"all"}}}})}}},
              {"limit", S::Integer("Most items to return.", 1, 5000)},
@@ -627,15 +701,16 @@ void RegisterQueryTools(Registry& registry)
         t.name = "view_screenshot";
         t.title = "Screenshot a viewport";
         t.description =
-            "A PNG of an editor viewport, returned as an image. viewport perspective (default) or top; maxEdge caps the longer side (64-2048, default 1024). "
-            "camera {location:[x,y,z], rotation:[pitch,yaw,roll]} places the viewport camera for the shot; frame [actors] points it at those actors; presets: "
+            "A PNG of an editor viewport, returned as an image. viewport perspective (default) or top; maxEdge caps the longer side. "
+            "camera {location, rotation} places the viewport camera for the shot; frame [actors] points it at those actors; presets: "
             "overview (the top view), spawn:spy, spawn:merc (that team's player starts), objective:<name, Tag or path> (an objective and its devices). The "
-            "camera is put back afterwards. Compare with the source images when building a level from media. Needs the editor window restored, not minimised.";
+            "camera is put back afterwards. overlay [\"ges\"] draws every GE with kind labels. Needs the editor window restored, not minimised.";
         t.inputSchema = S::Input({{"viewport", S::Enum({"perspective", "top"}, "Default perspective (top for overview).")},
                                   {"maxEdge", S::Integer("Longer side in pixels. Default 1024.", 64, 2048)},
                                   {"camera", S::Object({{"location", S::Vector3({})}, {"rotation", S::Vector3("Pitch, yaw, roll: 65536 per turn.")}})},
                                   {"frame", S::Array(S::Actor({}), "Actors to frame.", 2000)},
-                                  {"preset", S::String("overview, spawn:spy, spawn:merc or objective:<name>.")}});
+                                  {"preset", S::String("overview, spawn:spy, spawn:merc or objective:<name>.")},
+                                  {"overlay", {{"type", "array"}, {"items", {{"enum", {"ges"}}}}}}});
         t.readOnly = true;
         t.run = [](const Json& a, ToolContext& c) { return Guarded([&] { return Screenshot(a, c); }); };
         registry.Add(std::move(t));
@@ -647,8 +722,8 @@ void RegisterQueryTools(Registry& registry)
         t.description =
             "A top-down PNG plan, north up: of a scct.level-spec (spec, or path to a .level.json or scct://examples/<name>; works offline: its pieces, polygon "
             "brushes and volumes, actors, wiring and zones) or of the live map (neither: brushes as their outlines, spawns in team colours, objectives, cameras, "
-            "security, lights, Event links and zone names). Use it to check a spec against the source drawing or video frames before level_build, and the built map "
-            "against the spec. For a spec, the compiler's diagnostics come back too.";
+            "security, lights, Event links, zone names and every GE). Check a spec against its sources before level_build, and the built map "
+            "against the spec. A spec's compiler diagnostics come back too.";
         t.inputSchema = S::Input({{"spec", S::Free("A scct.level-spec document to draw (scct://schema/level-spec). Omit spec and path to draw the live map.")},
                                   {"path", S::String("Instead of spec: a .level.json file on this machine (absolute, or relative to the work directory), or scct://examples/<name>.")},
                                   {"maxEdge", S::Integer("Longer side in pixels, 64-4096. Default 1024.", 64, 4096)},
