@@ -183,6 +183,89 @@ namespace Mcp::Safety
         }
         return list.empty() ? std::string("none set") : list;
     }
+    // A folder a bridge call writes files of its own into (mesh.export's out),
+    // full and resolved by the caller: only inside the work folder and [Mcp]
+    // WriteRoots.
+    inline Refusal FolderRefusal(const std::filesystem::path& folder, const std::vector<std::filesystem::path>& roots, const std::string& what)
+    {
+        if (InsideAny(folder, roots)) return {};
+        const auto text = folder.u8string();
+        return Refuse(what + " goes only inside the work folder and [Mcp] WriteRoots (" + RootList(roots) + "), not " + std::string(text.begin(), text.end()) +
+                          ". Leave it out for the work folder, or ask the user to add the folder to WriteRoots in System\\Reloaded_Editor.ini.",
+                      "outside_write_roots");
+    }
+
+    // ---------------------------------------------------------- mesh export --
+
+    // mesh.export: one static mesh asset at its own origin (mesh, a path or
+    // StaticMesh'Path'), or what File > Export > Map to OBJ writes: the
+    // selection (selection: true) or the whole map (map: true) in world
+    // space. The selection in local space is each of its meshes at its own
+    // origin. Files go in out (a full path; the caller checks it with
+    // FolderRefusal) or the work folder.
+    struct MeshExport
+    {
+        std::string mesh;  // Package.Group.Name; empty for the selection or the map
+        bool selection = false, local = false, textures = true, overwrite = false;
+        std::string out;   // as given (UTF-8); empty for the work folder
+    };
+    // "StaticMesh'Pkg.Name'" or "Pkg.Name" -> "Pkg.Name"; "" when it is not a
+    // path of console names (a package and a name at least).
+    inline std::string MeshPath(std::string text)
+    {
+        const auto open = text.find('\''), close = text.rfind('\'');
+        if (open != std::string::npos)
+        {
+            if (close == open || close + 1 != text.size() || Fold(text.substr(0, open)) != "staticmesh") return {};
+            text = text.substr(open + 1, close - open - 1);
+        }
+        if (text.size() > 255) return {};
+        size_t parts = 0;
+        for (size_t start = 0;; ++parts)
+        {
+            const auto dot = text.find('.', start);
+            if (!Token(text.substr(start, dot == std::string::npos ? std::string::npos : dot - start))) return {};
+            if (dot == std::string::npos) break;
+            start = dot + 1;
+        }
+        return parts >= 1 ? text : std::string();
+    }
+    inline Refusal ReadMeshExport(const Json& args, MeshExport& out)
+    {
+        out = {};
+        if (!args.is_object()) return Invalid("mesh.export takes {mesh | selection | map, space, out, textures, overwrite}.");
+        auto flag = [&](const char* key, bool fallback, bool& value)
+        {
+            if (!args.contains(key) || args.at(key).is_null()) { value = fallback; return true; }
+            if (!args.at(key).is_boolean()) return false;
+            value = args.at(key).get<bool>();
+            return true;
+        };
+        bool map = false;
+        if (!flag("selection", false, out.selection) || !flag("map", false, map) || !flag("textures", true, out.textures) || !flag("overwrite", false, out.overwrite))
+            return Invalid("mesh.export: selection, map, textures and overwrite are true or false.");
+        if (args.contains("mesh") && !args.at("mesh").is_null())
+        {
+            if (!args.at("mesh").is_string() || (out.mesh = MeshPath(args.at("mesh").get<std::string>())).empty())
+                return Invalid("mesh.export: mesh is a static mesh's full path, such as \"MyMap_STM.Crate\" or \"StaticMesh'Pkg.Group.Name'\".");
+        }
+        if ((out.mesh.empty() ? 0 : 1) + (out.selection ? 1 : 0) + (map ? 1 : 0) != 1)
+            return Invalid("mesh.export exports one thing: mesh (a static mesh asset), selection: true (the selected actors and surfaces) or map: true (the whole built map).");
+        const auto space = args.contains("space") && args.at("space").is_string() ? args.at("space").get<std::string>() : std::string();
+        if (args.contains("space") && !args.at("space").is_null() && space != "local" && space != "world")
+            return Invalid("mesh.export: space is local (a mesh at its own origin) or world (where the map puts it).");
+        out.local = space.empty() ? !out.mesh.empty() : space == "local";
+        if (!out.mesh.empty() && !out.local)
+            return Invalid("A mesh asset has no place in the map: export it in local space, or select its actors and export the selection in world space.");
+        if (map && out.local)
+            return Invalid("Local space puts each mesh at its own origin: name the mesh, or select its actors and pass selection: true.");
+        if (args.contains("out") && !args.at("out").is_null())
+        {
+            if (!args.at("out").is_string() || args.at("out").get<std::string>().empty()) return Invalid("mesh.export: out is a folder's full path.");
+            out.out = args.at("out").get<std::string>();
+        }
+        return {};
+    }
 
     // -------------------------------------------------------- raw commands --
 

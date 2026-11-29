@@ -236,6 +236,43 @@ void Meshes()
     Check(Lines(o4.str(), "s 1").size() == 1 && Lines(o4.str(), "usemtl Crate").size() == 1, "smooth group and slot fallback");
 }
 
+// MCP mesh.export: a mesh on its own is an instance with the default
+// Placement, written in its own units, and SceneExtent is the box of what
+// WriteObj places; FileExtent the same box as the file has it.
+void LocalSpace()
+{
+    auto scene = OneTriangleMesh({});
+    scene.meshes[0].positions = {{-50, 20, 0}, {-50, 120, 10}, {50, 20, 40}, {9999, 9999, 9999}};
+    std::ostringstream out;
+    WriteObj(out, scene, 0.01, "m.mtl", "t");
+    const auto v = Vertices(out.str());
+    Check(v.size() == 4 && Near(v[0], {-0.5, -0.2, 0}) && Near(v[1], {-0.5, -1.2, 0.1}) && Near(v[2], {0.5, -0.2, 0.4}),
+          "local space: (X, -Y, Z) in metres, nothing moved");
+    const auto e = SceneExtent(scene);
+    Check(!e.empty && Near(e.min, {-50, 20, 0}) && Near(e.max, {50, 120, 40}), "the box in Unreal units is the mesh's own, unused positions left out");
+    const auto f = FileExtent(e, 0.01);
+    Check(Near(f.min, {-0.5, -1.2, 0}) && Near(f.max, {0.5, -0.2, 0.4}), "in the file's frame: Y negated, in metres, min below max");
+    for (size_t i = 0; i < 3; ++i)
+        for (int k = 0; k < 3; ++k) Check(v[i][k] >= f.min[k] - 1e-9 && v[i][k] <= f.max[k] + 1e-9, "every written vertex lies in the file box");
+
+    // Placed, the box follows the actor: (0,0,0) (0,100,0) (100,0,0) turned 90 degrees at x 1000.
+    Placement p;
+    p.location = {1000, 0, 0};
+    p.rotation = {0, 16384, 0};
+    const auto placed = SceneExtent(OneTriangleMesh(p));
+    Check(Near(placed.min, {900, 0, 0}) && Near(placed.max, {1000, 100, 0}), "a placed mesh's box is where it is drawn");
+
+    // The BSP's drawn corners count; points no polygon uses do not.
+    Scene bsp;
+    bsp.points = {{0, 0, 0}, {256, 0, 0}, {256, 128, 64}, {-5000, -5000, -5000}};
+    Polygon poly;
+    poly.points = {0, 1, 2};
+    bsp.polygons.push_back(poly);
+    const auto b = SceneExtent(bsp);
+    Check(Near(b.min, {0, 0, 0}) && Near(b.max, {256, 128, 64}), "BSP polygon corners");
+    Check(SceneExtent(Scene{}).empty && FileExtent(SceneExtent(Scene{}), 0.01).empty, "nothing drawn: no box");
+}
+
 void Mtl()
 {
     Scene s;
@@ -396,6 +433,7 @@ int main()
         Names();
         Bsp();
         Meshes();
+        LocalSpace();
         Mtl();
         Dxt();
         Uncompressed();

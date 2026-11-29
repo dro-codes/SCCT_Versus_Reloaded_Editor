@@ -46,7 +46,7 @@ const std::set<std::string> kTools = {"editor_status", "editor_launch", "editor_
 const std::set<std::string> kPrompts = {"create_level_from_description", "create_level_from_media", "create_level_from_file", "versus_starter", "add_game_mode",
     "design_security", "ge_pass", "review_map_against_wiki", "fix_validation", "prepare_release", "recover_map"};
 // snake_case words in backticks that are not tools: tool actions, error codes and outside names.
-const std::set<std::string> kOtherWords = {"rename_tag", "copy_properties", "save_as", "awaiting_approval", "not_connected", "protocol_mismatch", "dialog_blocked",
+const std::set<std::string> kOtherWords = {"rename_tag", "copy_properties", "replace_mesh", "save_as", "awaiting_approval", "not_connected", "protocol_mismatch", "dialog_blocked",
     "editor_error", "another_client", "io_scene_ase", "approval_pending", "outside_write_roots", "missing_packages", "destination_exists", "unsaved_changes",
     "source_map", "compiled_map", "not_map_owned", "unsaved_map", "no_map_settings"};
 

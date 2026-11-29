@@ -1222,4 +1222,54 @@ inline std::string Ase(const Mesh& m)
     }
     return out;
 }
+
+// ---- Placing ---------------------------------------------------------------------------------
+
+// Where place puts the parts, one StaticMeshActor each, all at one point: `at` (the viewport's
+// last click when the import is not given one), turned by `rotation` (pitch, yaw, roll in 65536ths
+// of a turn) when `turned`, and scaled by `scale`: one number is DrawScale, three are DrawScale3D,
+// none leaves both as the class has them.
+struct Placement
+{
+    std::array<double, 3> at{};
+    bool turned = false;
+    std::array<long long, 3> rotation{};
+    std::vector<double> scale;
+};
+// A placed actor's property as a Map JSON create writes it: value, or a struct's fields.
+struct PlacedProperty
+{
+    std::string name, value;
+    std::vector<std::pair<std::string, std::string>> fields;
+};
+// A number as Map JSON text: at most six decimals, no trailing zeros ("12.5", "-3", "0").
+inline std::string Decimal(double v)
+{
+    if (!std::isfinite(v) || std::abs(v) < 5e-7) v = 0;
+    char text[400]; // the largest double in %.6f fits
+    int n = std::snprintf(text, sizeof(text), "%.6f", v);
+    if (n < 0 || n >= static_cast<int>(sizeof(text))) return "0";
+    while (n > 1 && text[n - 1] == '0') --n;
+    if (n > 0 && text[n - 1] == '.') --n;
+    return std::string(text, static_cast<size_t>(n));
+}
+// Location, then Rotation and DrawScale or DrawScale3D when given. Throws on a point off the map
+// (past 1,000,000 units), a rotation past ten turns, or a scale that is not 1 or 3 positive numbers.
+inline std::vector<PlacedProperty> PlacedProperties(const Placement& p)
+{
+    for (double v : p.at)
+        if (!std::isfinite(v) || std::abs(v) > 1000000) throw std::runtime_error("at is a point [x, y, z] in Unreal units, within 1,000,000 of the origin.");
+    for (long long v : p.rotation)
+        if (v < -655360 || v > 655360) throw std::runtime_error("rotation is [pitch, yaw, roll] in Unreal units (65536 a turn), within ten turns.");
+    if (p.scale.size() != 0 && p.scale.size() != 1 && p.scale.size() != 3) throw std::runtime_error("scale is one number (DrawScale) or three (DrawScale3D).");
+    for (double v : p.scale)
+        if (!std::isfinite(v) || v <= 0 || v > 1000) throw std::runtime_error("scale is positive, at most 1000.");
+    std::vector<PlacedProperty> out;
+    out.push_back({"Location", {}, {{"X", Decimal(p.at[0])}, {"Y", Decimal(p.at[1])}, {"Z", Decimal(p.at[2])}}});
+    if (p.turned)
+        out.push_back({"Rotation", {}, {{"Pitch", std::to_string(p.rotation[0])}, {"Yaw", std::to_string(p.rotation[1])}, {"Roll", std::to_string(p.rotation[2])}}});
+    if (p.scale.size() == 1) out.push_back({"DrawScale", Decimal(p.scale[0]), {}});
+    if (p.scale.size() == 3) out.push_back({"DrawScale3D", {}, {{"X", Decimal(p.scale[0])}, {"Y", Decimal(p.scale[1])}, {"Z", Decimal(p.scale[2])}}});
+    return out;
+}
 }

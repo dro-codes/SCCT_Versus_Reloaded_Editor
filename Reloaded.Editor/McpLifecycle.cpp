@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -44,7 +45,7 @@
 // The ops of McpOps.h that open, save, recover and build maps, take pictures
 // of the viewports, run the checks and write the map's packages: what the File
 // and Build menus (Recover Compiled Map among them), Level Snapshot, Map Check, Lighting Budget, Generate Minimap,
-// the Static Mesh Browser's import and the Sound Browser's Build UAS do,
+// the Static Mesh Browser's import, Export Map to OBJ and the Sound Browser's Build UAS do,
 // without their dialogs, what Map Design keeps of the map, the properties of
 // objects that are not actors (Map Settings among them), and the Light and
 // Shadow Map, Reachability Map and Render Budget as measurements. Every handler
@@ -292,6 +293,20 @@ namespace
                 if (Lower(path).rfind(prefix, 0) == 0) return true;
             }
         return false;
+    }
+    // A mesh package with a file that nothing of is in memory is read first,
+    // so an import joins what the file holds and package.save keeps it.
+    // Whether it was read now.
+    bool LoadMeshPackage(const std::string& package)
+    {
+        std::error_code error;
+        const auto existing = Root() / "Packages" / kMeshes.folder / (package + kMeshes.extension);
+        if (!fs::exists(existing, error) || PackageLoaded(package, kMeshes.assets) || PackageLoaded(package, kTextures.assets)) return false;
+        std::string output;
+        Editor::Exec("OBJ LOAD FILE=\"" + EnginePath(existing) + "\"", output);
+        if (!PackageLoaded(package, kMeshes.assets) && !PackageLoaded(package, kTextures.assets))
+            throw std::runtime_error("The editor did not load " + Text(existing) + ", so a mesh imported into " + package + " would replace what the file holds. Open the package in the Static Mesh Browser first.");
+        return true;
     }
     // Which file package.save writes: the one the package already has, else
     // .usx for a package of static meshes and .utx for one of textures.
@@ -922,18 +937,7 @@ namespace
             if (collision == "auto") warnings.push_back(why + ", or pass collision \"triangles\" to accept it.");
         }
 
-        // A package with a file that nothing of is in memory is read first,
-        // so the mesh joins what the file holds and package.save keeps it.
-        const auto existing = Root() / "Packages" / kMeshes.folder / (package + kMeshes.extension);
-        bool load = false;
-        if (fs::exists(existing, error) && !PackageLoaded(package, kMeshes.assets) && !PackageLoaded(package, kTextures.assets))
-        {
-            std::string output;
-            Editor::Exec("OBJ LOAD FILE=\"" + EnginePath(existing) + "\"", output);
-            if (!PackageLoaded(package, kMeshes.assets) && !PackageLoaded(package, kTextures.assets))
-                throw std::runtime_error("The editor did not load " + Text(existing) + ", so a mesh imported into " + package + " would replace what the file holds. Open the package in the Static Mesh Browser first.");
-            load = true;
-        }
+        const bool load = LoadMeshPackage(package);
         const auto path = package + (group.empty() ? std::string() : "." + group) + "." + name;
         for (const char* kind : {kMeshes.assets, kTextures.assets, "sound"})
             if (!AssetAt(path, kind).is_null())
@@ -1012,11 +1016,63 @@ namespace
     // objimport.import over the pipe: the mesh and its .mtl's textures go
     // only into MyLevel or the map's own <Map>_<name> package, as asset.mesh's
     // do (Safety::ObjImportRefusal). File > Import OBJ Mesh still takes any.
+    // A <Map>_STM with a file is read first, as asset.mesh does, so the save
+    // after the import keeps what the file held.
     Json ImportObj(const Json& q)
     {
         if (Current().call)
             if (const auto refusal = Safety::ObjImportRefusal(q, MapStem(), ExistingPackageFile)) throw Bridge::Error(refusal.code, refusal.message, refusal.reason);
-        return Editor::ImportObjMesh(q);
+        const auto package = q.contains("package") && q.at("package").is_string() ? q.at("package").get<std::string>() : std::string("MyLevel");
+        const bool load = Lower(package) != "mylevel" && Safety::Token(package) && LoadMeshPackage(package);
+        auto result = Editor::ImportObjMesh(q);
+        if (result.is_object()) result["loaded"] = load;
+        return result;
+    }
+
+    // "20261128-142233-123": a folder name of its own for each export.
+    std::string Stamp()
+    {
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        char text[32];
+        std::snprintf(text, sizeof(text), "%04u%02u%02u-%02u%02u%02u-%03u", static_cast<unsigned>(now.wYear), static_cast<unsigned>(now.wMonth), static_cast<unsigned>(now.wDay),
+                      static_cast<unsigned>(now.wHour), static_cast<unsigned>(now.wMinute), static_cast<unsigned>(now.wSecond), static_cast<unsigned>(now.wMilliseconds));
+        return text;
+    }
+    // mesh.export: one static mesh asset at its own origin, or the selection
+    // or the map as File > Export > Map to OBJ writes them (Safety::
+    // ReadMeshExport), as .obj, .mtl and PNG textures in out or
+    // <work folder>\meshes\<time>. Over the pipe out must be inside the work
+    // folder or [Mcp] WriteRoots (Safety::FolderRefusal).
+    Json ExportMesh(const Json& q)
+    {
+        Safety::MeshExport request;
+        if (const auto refusal = Safety::ReadMeshExport(q, request)) throw Bridge::Error(refusal.code, refusal.message, refusal.reason);
+        fs::path folder;
+        if (!request.out.empty())
+        {
+            folder = Workflow::Authoring::Utf8Path(request.out);
+            if (folder.is_relative()) Invalid("mesh.export: out is a folder's full path, not " + request.out + ". Leave it out for the work folder.");
+        }
+        else
+        {
+            const auto work = McpBridge::Current().workDir;
+            if (work.empty() || work.is_relative()) Invalid("The server has no work folder ([Mcp] WorkDir): give out, a folder inside [Mcp] WriteRoots.");
+            folder = work / "meshes" / Stamp();
+        }
+        std::error_code error;
+        auto resolved = fs::weakly_canonical(folder, error);
+        if (error) resolved = folder.lexically_normal();
+        if (Current().call)
+            if (const auto refusal = Safety::FolderRefusal(resolved, McpBridge::WriteRoots(), "mesh.export's out"))
+                throw Bridge::Error(refusal.code, refusal.message, refusal.reason);
+        Json options{{"folder", Workflow::Authoring::Utf8Text(resolved)}, {"local", request.local}, {"selection", request.selection},
+                     {"textures", request.textures}, {"overwrite", request.overwrite}};
+        if (!request.mesh.empty()) options["mesh"] = request.mesh;
+        auto result = Editor::ExportMeshObj(options);
+        // objimport.import (and assets_import) bring the file back at this size.
+        result["reimport"] = {{"scale", 100}, {"up", "z"}};
+        return result;
     }
 
     // optimise.release over the pipe: the release copy goes only into
@@ -1223,6 +1279,7 @@ void RegisterLifecycle()
     Write("asset.texture", ImportTexture);
     Write("asset.mesh", ImportMesh);
     Write("objimport.import", ImportObj);
+    Write("mesh.export", ExportMesh);
     Write("package.save", SavePackage);
     Write("interface.texture", InterfaceTexture);
     Write("minimap.apply", [](const Json& q) -> Json { return MinimapWindow::Apply(q); });

@@ -6,7 +6,7 @@
 //
 // Also what the bridge refuses before an op writes (McpSafetyModel.h): stock
 // packages in Map JSON texture and save operations and OBJ imports, folders outside the
-// write roots, raw commands that write files, and the dialog watchdog's
+// write roots, mesh.export's arguments, raw commands that write files, and the dialog watchdog's
 // button; and that no DLL source uses std::min/std::max where windows.h's
 // min/max macros are live, which only MSVC's windows.h defines.
 #include "../Reloaded.Editor/McpBridgeModel.h"
@@ -122,6 +122,37 @@ void Folders()
     Check(Safety::Inside("C:\\Games\\SCCT\\Releases\\NEWD","C:/Games/SCCT/Releases"),"either slash");
     Check(!Safety::Inside("/game/x",""),"an empty root holds nothing");
     Check(Safety::SplitRoots(" \"D:\\One\" ;; E:\\Two ")==std::vector<std::string>({"D:\\One","E:\\Two"}) && Safety::SplitRoots("").empty(),"WriteRoots as the server reads it");
+}
+
+// mesh.export: one thing at a time, local space for a mesh asset, world for
+// the map, and files only inside the write roots.
+void MeshExports()
+{
+    Safety::MeshExport e;
+    auto parse=[&](const Json& args){return Safety::ReadMeshExport(args,e);};
+    Check(!parse(Json{{"mesh","StaticMesh'AquaD_STM.Props.Crate'"}}) && e.mesh=="AquaD_STM.Props.Crate" && e.local && !e.selection && e.textures && !e.overwrite && e.out.empty(),
+          "a mesh asset, local by default, its reference unwrapped");
+    Check(!parse(Json{{"mesh","AquaD_STM.Crate"},{"space","local"},{"textures",false},{"out","/work/crate"},{"overwrite",true}}) && !e.textures && e.overwrite && e.out=="/work/crate",
+          "a bare path, the options read");
+    Check(!parse(Json{{"selection",true}}) && e.selection && !e.local && e.mesh.empty(),"the selection, in world space by default");
+    Check(!parse(Json{{"selection",true},{"space","local"}}) && e.local,"the selection's meshes at their own origins");
+    Check(!parse(Json{{"map",true}}) && !e.local && !e.selection,"the whole map");
+    auto code=[&](const Json& args){return parse(args).code;};
+    Check(code(Json{{"mesh","AquaD_STM.Crate"},{"space","world"}})==Mcp::Bridge::Code::Invalid,"a mesh asset has no place in the world");
+    Check(code(Json{{"map",true},{"space","local"}})==Mcp::Bridge::Code::Invalid,"the map is not exported in local space");
+    Check(code(Json::object())==Mcp::Bridge::Code::Invalid && code(Json{{"mesh","A.B"},{"selection",true}})==Mcp::Bridge::Code::Invalid &&
+          code(Json{{"selection",true},{"map",true}})==Mcp::Bridge::Code::Invalid,"exactly one of mesh, selection and map");
+    Check(code(Json{{"mesh","Crate"}})==Mcp::Bridge::Code::Invalid && code(Json{{"mesh","Pkg.Bad Name"}})==Mcp::Bridge::Code::Invalid &&
+          code(Json{{"mesh","Texture'Pkg.Name'"}})==Mcp::Bridge::Code::Invalid && code(Json{{"mesh",3}})==Mcp::Bridge::Code::Invalid,"a mesh is a full path of console names");
+    Check(code(Json{{"selection","yes"}})==Mcp::Bridge::Code::Invalid && code(Json{{"map",true},{"space","both"}})==Mcp::Bridge::Code::Invalid &&
+          code(Json{{"map",true},{"out",""}})==Mcp::Bridge::Code::Invalid,"flags, space and out are checked");
+    Check(Safety::MeshPath("staticmesh'P.G.N'")=="P.G.N" && Safety::MeshPath("P.N")=="P.N" && Safety::MeshPath("StaticMesh'P.N")=="" && Safety::MeshPath("P..N")=="",
+          "mesh paths");
+    const std::vector<std::filesystem::path> roots{"/work","/extra/out"};
+    Check(!Safety::FolderRefusal("/work/meshes/1",roots,"out") && !Safety::FolderRefusal("/extra/out",roots,"out"),"inside a root");
+    const auto outside=Safety::FolderRefusal("/game/System",roots,"mesh.export's out");
+    Check(outside && outside.reason=="outside_write_roots" && outside.message.find("/work; /extra/out")!=std::string::npos,"elsewhere: refused, naming the roots");
+    Check(Safety::FolderRefusal("/work/../etc",roots,"out").reason=="outside_write_roots","out of a root by ..");
 }
 
 // exec's refusals: commands that write files (MAP EXPORT, SAVEMAPPROP),
@@ -348,6 +379,7 @@ int main(int argc,char** argv)
         Buttons();
         Packages();
         Folders();
+        MeshExports();
         RawCommands();
         fs::path root=argc>1?fs::path(argv[1]):fs::path(".");
         if(!fs::exists(root/"Reloaded.Editor"/"WorkflowTools.cpp") && fs::exists(root/".."/"Reloaded.Editor"/"WorkflowTools.cpp"))root=root/"..";

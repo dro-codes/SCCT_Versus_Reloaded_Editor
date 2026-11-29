@@ -20,8 +20,9 @@ namespace
         std::vector<ObjSlot> slots;
         std::string package, group, name, textureGroup;
         size_t limit = ObjImport::kCollisionTriangles;
-        bool split = true, place = false;
+        bool split = true, place = false, at = false; // at: placed at placement.at, not the last click
         ObjImport::Collision collision = ObjImport::Collision::Parts;
+        ObjImport::Placement placement;
         std::vector<std::string> warnings;
     };
     std::string ObjText(const fs::path& file)
@@ -42,6 +43,67 @@ namespace
         if (name == "parts") return Collision::Parts;
         if (name == "file") return Collision::File;
         throw std::runtime_error("Collision is none, box, polygons, groups, parts or file.");
+    }
+    const char* ObjCollisionMode(ObjImport::Collision c)
+    {
+        using ObjImport::Collision;
+        switch (c)
+        {
+        case Collision::None: return "none";
+        case Collision::Box: return "box";
+        case Collision::Polygons: return "polygons";
+        case Collision::Groups: return "groups";
+        case Collision::Parts: return "parts";
+        default: return "file";
+        }
+    }
+    // [a, b, c], or an object with those names in any case ({x, y, z}).
+    std::array<double, 3> ObjTriple(const Json& value, const char* what, std::initializer_list<const char*> names)
+    {
+        std::array<double, 3> out{};
+        size_t k = 0;
+        if (value.is_array() && value.size() == 3)
+            for (const auto& v : value)
+            {
+                if (!v.is_number()) break;
+                out[k++] = v.get<double>();
+            }
+        else if (value.is_object())
+            for (const char* name : names)
+            {
+                bool seen = false;
+                for (auto it = value.begin(); it != value.end() && !seen; ++it)
+                    if (Fold(it.key()) == Fold(name) && it.value().is_number()) { out[k] = it.value().get<double>(); seen = true; }
+                if (!seen) break;
+                ++k;
+            }
+        if (k != 3) throw std::runtime_error(std::string(what) + " is three numbers.");
+        return out;
+    }
+    // place's at, rotation and drawScale (ObjImport::Placement; scale is the OBJ's units). at
+    // alone also means place.
+    void ObjPlacement(const Json& spec, ObjPlan& plan)
+    {
+        auto given = [&](const char* key) { return spec.contains(key) && !spec.at(key).is_null(); };
+        if (given("at")) { plan.placement.at = ObjTriple(spec.at("at"), "at [x, y, z]", {"x", "y", "z"}); plan.at = true; }
+        if (given("rotation"))
+        {
+            const auto r = ObjTriple(spec.at("rotation"), "rotation [pitch, yaw, roll]", {"pitch", "yaw", "roll"});
+            for (int k = 0; k < 3; ++k)
+            {
+                if (!std::isfinite(r[k]) || std::abs(r[k]) > 655360) throw std::runtime_error("rotation is [pitch, yaw, roll] in Unreal units (65536 a turn), within ten turns.");
+                plan.placement.rotation[k] = std::llround(r[k]);
+            }
+            plan.placement.turned = true;
+        }
+        if (given("drawScale"))
+        {
+            const auto& s = spec.at("drawScale");
+            if (s.is_number()) plan.placement.scale = {s.get<double>()};
+            else { const auto v = ObjTriple(s, "drawScale [x, y, z]", {"x", "y", "z"}); plan.placement.scale.assign(v.begin(), v.end()); }
+        }
+        plan.place = spec.value("place", plan.at);
+        ObjImport::PlacedProperties(plan.placement);
     }
     // Every loaded material, by folded name.
     std::unordered_map<std::string, std::vector<Address>> ObjLoadedMaterials()
@@ -117,7 +179,7 @@ namespace
         plan.limit = static_cast<size_t>(std::clamp(spec.value("partTriangles", static_cast<int>(ObjImport::kCollisionTriangles)), 100,
                                                     static_cast<int>(ObjImport::kCollisionTriangles)));
         plan.split = spec.value("split", true);
-        plan.place = spec.value("place", false);
+        ObjPlacement(spec, plan);
         plan.built = ObjImport::Build(parsed, options, plan.name);
         plan.warnings.insert(plan.warnings.end(), plan.built.warnings.begin(), plan.built.warnings.end());
 
@@ -134,7 +196,15 @@ namespace
             const auto safe = ObjImport::SafeName(slot.name, "Material");
             const auto found = slot.name.empty() ? loaded.end() : loaded.find(Fold(safe));
             const auto described = mtl.find(slot.name);
-            if (found != loaded.end())
+            // A loaded material's full path (Package.Group.Name, as MCP mesh.export names them) is
+            // that very material.
+            const auto exact = slot.name.find('.') != std::string::npos ? Find(slot.name) : 0;
+            if (exact && IsA(exact, "Material"))
+            {
+                slot.kind = "loaded";
+                slot.material = exact;
+            }
+            else if (found != loaded.end())
             {
                 slot.kind = "loaded";
                 slot.material = found->second.front();
@@ -197,6 +267,15 @@ namespace
             slots.push_back(row);
         }
         return slots;
+    }
+    // Where place puts the parts: null when it does not place them.
+    Json ObjPlaceJson(const ObjPlan& plan)
+    {
+        if (!plan.place) return Json();
+        Json out{{"at", plan.at ? Json(plan.placement.at) : Json("the viewport's last click")}};
+        if (plan.placement.turned) out["rotation"] = plan.placement.rotation;
+        if (!plan.placement.scale.empty()) out["drawScale"] = plan.placement.scale.size() == 1 ? Json(plan.placement.scale[0]) : Json(plan.placement.scale);
+        return out;
     }
     // A power of two TGA, BMP, PCX or DDS goes to the importer as it is; anything else GDI+
     // reads (PNG, JPG...) is scaled to powers of two and written as a TGA first.
@@ -314,14 +393,17 @@ Json ObjImportPreview(const Json& spec)
     return {{"name", plan.name}, {"package", plan.package}, {"group", plan.group},
             {"triangles", plan.built.mesh.triangles.size()}, {"hulls", plan.built.mesh.hulls.size()},
             {"hullTriangles", ObjImport::HullTriangleCount(plan.built.mesh)}, {"collision", ObjCollisionName(plan.collision)},
+            {"collisionMode", ObjCollisionMode(plan.collision)},
             {"size", Json::array({bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]})},
-            {"slots", ObjSlotsJson(plan)}, {"parts", rows}, {"error", error}, {"warnings", plan.warnings}};
+            {"bounds", Json::array({bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]})},
+            {"slots", ObjSlotsJson(plan)}, {"parts", rows}, {"place", ObjPlaceJson(plan)}, {"error", error}, {"warnings", plan.warnings}};
 }
 
 // Imports the OBJ as spec says: file, package (MyLevel: the open map), group, name, scale, up
 // ("y" or "z"), collision (none, box, polygons, groups, parts, file), split, partTriangles and
-// place. Returns what the editor made: each part's collision as the editor built it, the
-// materials, the placed actors and warnings.
+// place, with at (instead of the last click; at alone also places), rotation and drawScale.
+// Returns what the editor made: each part's collision as the editor built it, the collision
+// mode, hulls, the materials, the placed actors and warnings.
 Json ImportObjMesh(const Json& spec)
 {
     auto plan = PlanObjImport(spec);
@@ -422,7 +504,11 @@ Json ImportObjMesh(const Json& spec)
             }
             Call(mesh, 0x44);
         }
-    Json result = {{"parts", Json::array()}, {"slots", ObjSlotsJson(plan)}, {"attempts", attempts}, {"partTriangles", limit}};
+    size_t hulls = 0;
+    for (const auto& p : parts) hulls += p.hulls.size();
+    Json result = {{"name", plan.name}, {"package", plan.package}, {"group", plan.group}, {"parts", Json::array()}, {"slots", ObjSlotsJson(plan)},
+                   {"attempts", attempts}, {"partTriangles", limit}, {"collision", ObjCollisionName(plan.collision)},
+                   {"collisionMode", ObjCollisionMode(plan.collision)}, {"hulls", hulls}};
     for (size_t i = 0; i < made.size(); ++i)
     {
         auto row = ObjMeshReport(made[i]);
@@ -441,22 +527,35 @@ Json ImportObjMesh(const Json& spec)
     }
     if (plan.place && !made.empty())
     {
-        // Where the viewport was last clicked; every part at the same place, one Undo step.
-        auto unrealEd = Read<Address>(0x117a59b0);
-        Vector at{};
-        if (unrealEd)
+        // At the point given, else where the viewport was last clicked; every part at the same
+        // place, turned and scaled alike, one Undo step.
+        auto placement = plan.placement;
+        if (!plan.at)
+            if (auto unrealEd = Read<Address>(0x117a59b0))
+            {
+                const auto click = Read<std::array<float, 3>>(unrealEd + 0x1bc);
+                for (size_t axis = 0; axis < 3; ++axis) placement.at[axis] = std::isfinite(click[axis]) && std::abs(click[axis]) <= 1000000 ? click[axis] : 0.0f;
+            }
+        Json properties = Json::object();
+        for (const auto& p : ObjImport::PlacedProperties(placement))
         {
-            const auto click = Read<std::array<float, 3>>(unrealEd + 0x1bc);
-            for (int axis = 0; axis < 3; ++axis) at[static_cast<size_t>(axis)] = std::isfinite(click[static_cast<size_t>(axis)]) ? click[static_cast<size_t>(axis)] : 0.0f;
+            if (p.fields.empty()) { properties[p.name] = p.value; continue; }
+            Json fields = Json::object();
+            for (const auto& [name, value] : p.fields) fields[name] = value;
+            properties[p.name] = std::move(fields);
         }
         Json operations = Json::array();
         for (auto mesh : made)
-            operations.push_back({{"op", "create"}, {"id", NameOf(mesh)}, {"class", "Engine.StaticMeshActor"},
-                                  {"properties", {{"Location", {{"X", std::to_string(at[0])}, {"Y", std::to_string(at[1])}, {"Z", std::to_string(at[2])}}},
-                                                  {"StaticMesh", "StaticMesh'" + Path(mesh) + "'"}}}});
+        {
+            auto own = properties;
+            own["StaticMesh"] = "StaticMesh'" + Path(mesh) + "'";
+            operations.push_back({{"op", "create"}, {"id", NameOf(mesh)}, {"class", "Engine.StaticMeshActor"}, {"properties", own}});
+        }
         auto applied = ApplyMapAuthoring({{"format", "scct.map-changes"}, {"version", 1}, {"map", AuthoringMapKey()},
                                           {"description", "Place " + plan.name}, {"operations", operations}});
         result["placed"] = applied.at("created");
+        result["place"] = ObjPlaceJson(plan);
+        result["place"]["at"] = placement.at;
         Select(applied.at("created"));
         Redraw();
     }

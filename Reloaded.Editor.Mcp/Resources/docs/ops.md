@@ -26,7 +26,7 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `authoring.schema` {classes} → {classes: {class: {schema, choices, writable}}}
 - `authoring.export` {} → {blob, size} (read it with blob.read)
 - `authoring.preview` {document, baseDirectory} → {rows, tally, identities}; refuses texture and save operations as authoring.apply does
-- `assets.search` {kind, query, limit} → {assets: [{path, kind, bounds}]}
+- `assets.search` {kind, query, limit} → {assets: [{path, kind, class, bounds (staticmesh, local), gloss}], total, english}: query is in the path, or each of its words is in the path or its English gloss (RE+'s English for French asset names: "metal door" finds Porte_Metal01); english counts the matches by gloss alone
 - `view.screenshot` {viewport, maxEdge, camera {location, rotation}, frame} → {png, width, height}
 - `view.capture`
 - `view.restore` {view}
@@ -60,10 +60,10 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `magic.json.export` {actor}
 - `camera.snapshot`
 - `brush.visibility`
-- `usages` {asset}
+- `usages` {asset} → [{actor, property, direct, replaceable, selected, surface}]: the actors and BSP surfaces that use a loaded asset (`replace` takes these rows)
 - `connections` {actor}
 - `surface.brushes`
-- `mesh.bounds`
+- `mesh.bounds` {actors} → {min, max, count, actors: [{actor, min, max}]}: the world box of the selected static meshes, or of the static mesh actors named (identities; then each one's box too)
 - `brush.snap.bounds` {surfaces}
 - `vertex.selection`
 - `stairs.state` {surfaces}
@@ -87,7 +87,7 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `prefab.instances` {} → the linked prefab instances in the open map
 - `prefab.selectinstance` {} → selects the actors of the instance under the selection
 - `prefab.selectall` {assembly} → selects every instance of a prefab
-- `objimport.preview` {file, package, group, name, scale, up} → previews an OBJ import without writing
+- `objimport.preview` {file, package, group, name, scale, up, collision, split, partTriangles, place, at, rotation, drawScale} → {name, package, group, triangles, hulls, hullTriangles, collision, collisionMode, size, bounds, slots: [{name, kind, material, image, texture, note}], parts: [{name, triangles, hulls, hullTriangles, exists}], place, error, warnings}: what objimport.import would make, without writing
 - `lightshadow.scan` {zone (number or name), box {min, max}, maxPatches (0-5000, default 0), regions (0-20, default 5), thresholds {hiddenBelow, exposedFrom}, patchSize (16-512), source (combined, lights or baked), points [{id, at, radius}], routes [{id, from, to, width}]} → {settings, patches, patchesSampled, truncated, area {hidden, partial, exposed, total} (square units), percent, unbaked, onMeshes, zones [{zone, name, patches, area, percent}], regions {exposed, hidden: {count, largest [{patches, area, centroid, min, max, zone, zoneName}]}}, near [{id, patches, area, percent, nearestHidden}], routes [{id, length, patches, area, percent}], samples [{at, band, brightness, baked, lights, zone}], notes, reused, seconds}: the Light and Shadow Map's estimate at chest height, without its window; a box samples only the floor it reaches; sampling stops at 200,000 patches (truncated)
 - `reach.run` {team: spy, merc or both} → reach.status's reply and started: reuses the run going on, or the result for the map as it is, when it covers the team, else starts one; returns at once
 - `reach.status` {} → {run, status: idle, running, done or stopped, done, stale, team, cell, seconds, teams {spy, merc: {worked, cells, area, truncated}}, cells {both, spiesOnly, mercsOnly}, unreachable [{team, actor, message}], pickups, starts, notes, notModelled, message}: the fill runs in the editor's timer between calls; opening another map stops it
@@ -146,7 +146,7 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `magic.create` {class, event, trigger, geometry, group}
 - `magic.link` {event, target, trigger, group}
 - `objective.add` {owner, class}
-- `replace` {usages, source, replacement}
+- `replace` {usages (rows of `usages`), source, replacement}: points the StaticMesh, texture or Skins references (and BSP surfaces) of those rows at the replacement, one Undo step; refused if a row changed since it was read (`actors_edit` replace_mesh builds it)
 - `tag.rename` {preview}
 - `assembly.place` {definition, position, rotation, bindings}
 - `emitterlib.place` {entry, id, name, position, rotation}
@@ -188,8 +188,9 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `emitterlib.save` {entry, members, map}
 - `emitterlib.delete` {id}
 - `emitterlib.update` {id}
-- `objimport.import` {file, package, group, name, scale, up, collision, split, partTriangles, place} → imports an OBJ as a static mesh (File > Import OBJ Mesh); over MCP it and the .mtl's textures go only into MyLevel (the default, the map itself) or the map's own <Map>_<name> package such as <Map>_STM, else refused before anything runs: not_map_owned, package_name (<Map>, Amb_<Map>, or a base name another kind of package has), unsaved_map (a <Map>_ package before the map's first save)
+- `objimport.import` {file, package, group, name, scale (Unreal units per OBJ unit), up (y, z), collision (none, box, polygons, groups, parts, file), split, partTriangles, place, at ([x, y, z] instead of the last viewport click; at alone also places), rotation ([pitch, yaw, roll]), drawScale (a number, or [x, y, z])} → {name, package, group, parts: [{path, triangles, hulls, hullTriangles, polygonCollision, bounds, materials}], slots, attempts, partTriangles, collision, collisionMode, hulls, placed, place, loaded, warnings}: imports an OBJ as static meshes (File > Import OBJ Mesh), one per part; a usemtl name that is a loaded material's full path takes that material; a <Map>_STM with a file is loaded first; over MCP it and the .mtl's textures go only into MyLevel (the default, the map itself) or the map's own <Map>_<name> package such as <Map>_STM, else refused before anything runs: not_map_owned, package_name (<Map>, Amb_<Map>, or a base name another kind of package has), unsaved_map (a <Map>_ package before the map's first save)
 - `prefab.save` {name, members} → saves the selection as a new prefab in the library
+- `mesh.export` {mesh | selection: true | map: true, space: local | world, out, textures, overwrite} → {obj, mtl, textures, texturesFailed, space, objects, vertices, faces, triangles, polygons, actors, meshes, bounds {min, max} (Unreal units), fileBounds (the file's frame), metresPerUnit, materials: [{name, material, texture}], mesh, reimport {scale, up}}: a static mesh (its full path) at its own origin, the selection's meshes each at their own origin (selection, space local), or the selection or the built map as File > Export > Map to OBJ writes them (world, the default for those); OBJ + MTL + textures/*.png, metres, Z up, Unreal (X, Y, Z) written (X, -Y, Z) x 0.01, materials named by full path; into out (a full path) or <work folder>\meshes\<time>, only inside the work folder or [Mcp] WriteRoots (else outside_write_roots); a file it would replace is refused as exists unless overwrite
 
 ## Build
 

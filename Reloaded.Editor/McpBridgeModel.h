@@ -177,6 +177,8 @@ namespace Mcp::Bridge
             {"emitterlib.save", P::File, false}, {"emitterlib.delete", P::File, false}, {"emitterlib.update", P::File, false},
             // OBJ mesh import into the map package, and saving the selection as a prefab (WorkflowTools.cpp, Lumbridge 2.9.x).
             {"objimport.import", P::File, false}, {"prefab.save", P::File, false},
+            // A static mesh, the selection or the map as OBJ, into the work folder or [Mcp] WriteRoots (McpLifecycle.cpp).
+            {"mesh.export", P::File, false},
             // Never over the pipe: they open windows or undo blindly. light.set
             // writes without the staleness check every other edit has.
             {"light.set", P::Blocked, false}, {"design.removestart", P::Blocked, false}, {"design.play", P::Blocked, false},

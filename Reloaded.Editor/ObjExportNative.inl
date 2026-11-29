@@ -83,7 +83,11 @@ namespace
         std::vector<Address> textureObjects;
         std::map<Address,std::pair<int,int>> sizes; // texture -> USize, VSize
         std::set<std::string> materialNames,textureNames,objectNames;
+        std::set<Address> locals;
         bool withTextures=true;
+        // Materials named by their full path (MCP mesh.export), so Import OBJ
+        // Mesh finds the very same ones when the file comes back.
+        bool pathNames=false;
 
         // The texture a material draws with, as Blender can show it: a
         // Shader's Diffuse, a modifier's or a FinalBlend's Material, a
@@ -144,7 +148,7 @@ namespace
             bool masked=false;
             const auto t=BaseTexture(m,0,masked);
             OE::Material material;
-            material.name=OE::UniqueName(OE::SafeName(t==m?Path(m):t?NameOf(m)+"__"+NameOf(t):Path(m)),materialNames);
+            material.name=OE::UniqueName(OE::SafeName(pathNames || t==m || !t?Path(m):NameOf(m)+"__"+NameOf(t)),materialNames);
             material.texture=t?Texture(t,masked):-1;
             const int index=static_cast<int>(scene.materials.size());
             scene.materials.push_back(material);
@@ -266,8 +270,37 @@ namespace
             return index;
         }
 
+        // Each slot's material as the mesh has it (StaticMeshMaterial.Material
+        // first in each Materials entry).
+        std::vector<Address> MeshSlots(Address mesh)
+        {
+            std::vector<Address> slots;
+            if(auto p=Property(mesh,"Materials"))
+            {
+                auto inner=Read<Address>(p+0x64);const size_t stride=inner?Read<unsigned short>(inner+0x32):0;
+                if(stride>=4)for(auto entry:Array(mesh+Read<int>(p+0x3c),stride))slots.push_back(Read<Address>(entry));
+            }
+            return slots;
+        }
+        // A mesh at its own origin (the default Placement) with its own
+        // materials, once: MCP mesh.export in local space. False when it has
+        // no triangles to write.
+        bool Local(Address mesh)
+        {
+            if(locals.count(mesh))return true;
+            OE::Instance instance;
+            instance.mesh=Mesh(mesh);
+            if(scene.meshes[instance.mesh].triangles.empty())return false;
+            locals.insert(mesh);
+            for(auto m:MeshSlots(mesh))instance.slots.push_back(Material(m));
+            instance.name=OE::UniqueName(OE::SafeName(NameOf(mesh)),objectNames);
+            scene.instances.push_back(std::move(instance));
+            return true;
+        }
+
         // Static mesh actors drawn in game (DrawType StaticMesh, not bHidden).
-        int Actors(bool selectedOnly)
+        // local: each one's mesh at its own origin instead, once per mesh.
+        int Actors(bool selectedOnly,bool local=false)
         {
             struct Layout{int drawType=-1,hidden=-1,selected=-1,mesh=-1,skins=-1,rotation=-1,scale=-1,scale3=-1,prePivot=-1;unsigned hiddenMask=0,selectedMask=0;size_t skinStride=4;};
             std::map<Address,Layout> layouts;
@@ -301,6 +334,7 @@ namespace
                 if(selectedOnly && (l.selected<0 || !(Read<unsigned>(actor+l.selected)&l.selectedMask)))continue;
                 const auto mesh=Read<Address>(actor+l.mesh);
                 if(!mesh || !IsA(mesh,"StaticMesh"))continue;
+                if(local){count+=Local(mesh)?1:0;continue;}
                 OE::Instance instance;
                 instance.mesh=Mesh(mesh);
                 if(scene.meshes[instance.mesh].triangles.empty())continue;
@@ -313,14 +347,9 @@ namespace
                     instance.placement.prePivot[i]=pivot[i];
                 }
                 instance.placement.rotation=Read<std::array<int,3>>(actor+l.rotation);
-                // Each slot's material: the mesh's own (StaticMeshMaterial.Material
-                // first in each entry), or the actor's Skins entry when set.
-                std::vector<Address> slots;
-                if(auto p=Property(mesh,"Materials"))
-                {
-                    auto inner=Read<Address>(p+0x64);const size_t stride=inner?Read<unsigned short>(inner+0x32):0;
-                    if(stride>=4)for(auto entry:Array(mesh+Read<int>(p+0x3c),stride))slots.push_back(Read<Address>(entry));
-                }
+                // Each slot's material: the mesh's own, or the actor's Skins
+                // entry when set.
+                auto slots=MeshSlots(mesh);
                 if(l.skins>=0)
                 {
                     auto skins=Array(actor+l.skins,l.skinStride);
@@ -368,6 +397,77 @@ namespace
         out.resize(size);
         return out;
     }
+
+    // What OeWrite wrote: the .obj's totals, the textures written (relative
+    // to the folder) and those left out.
+    struct OeWritten
+    {
+        OE::Totals totals;
+        std::filesystem::path obj,mtl;
+        std::vector<std::string> textures,failed;
+    };
+    // <stem>.obj, <stem>.mtl and textures/*.png into the folder. Textures are
+    // read on this thread (the engine is not thread safe), decoded and
+    // compressed by workers.
+    OeWritten OeWrite(OeBuilder& builder,const std::filesystem::path& folder,const std::string& stem,double centimetres,bool withTextures)
+    {
+        OeWritten written;
+        written.obj=folder/(stem+".obj");written.mtl=folder/(stem+".mtl");
+        std::filesystem::create_directories(folder);
+        const std::string header=stem+" from the Chaos Theory editor, RE+ " RE_PLUS_VERSION;
+        {
+            std::ofstream obj(written.obj,std::ios::binary);
+            if(!obj)throw std::runtime_error("Cannot write "+written.obj.string());
+            written.totals=OE::WriteObj(obj,builder.scene,centimetres/100.0,stem+".mtl",header);
+            if(!obj)throw std::runtime_error("Could not finish "+written.obj.string());
+        }
+        if(withTextures && !builder.textureObjects.empty())
+        {
+            std::filesystem::create_directories(folder/"textures");
+            const size_t workers=std::max(2u,std::min(8u,std::thread::hardware_concurrency()));
+            std::deque<std::pair<int,std::future<std::string>>> running;
+            auto finish=[&](std::pair<int,std::future<std::string>>& job){
+                auto error=job.second.get();
+                if(error.empty())written.textures.push_back(builder.scene.textures[job.first].file);
+                else{written.failed.push_back(Path(builder.textureObjects[job.first])+": "+error);builder.scene.textures[job.first].file.clear();}
+            };
+            for(size_t i=0;i<builder.textureObjects.size();++i)
+            {
+                auto& texture=builder.scene.textures[i];
+                OeTextureData data;
+                try{data=builder.TextureData(builder.textureObjects[i]);}
+                catch(const std::exception& e){written.failed.push_back(Path(builder.textureObjects[i])+": "+e.what());texture.file.clear();continue;}
+                const auto path=folder/texture.file;
+                const bool alpha=texture.alpha;
+                running.emplace_back(static_cast<int>(i),std::async(std::launch::async,[data=std::move(data),path,alpha]()->std::string{
+                    try
+                    {
+                        auto image=OE::Decode(data.format,data.width,data.height,data.bytes.data(),data.bytes.size(),data.palette);
+                        const auto png=OE::Png(image,alpha,OeDeflate);
+                        std::ofstream out(path,std::ios::binary);
+                        out.write(png.data(),static_cast<std::streamsize>(png.size()));
+                        return out?std::string():"cannot write "+path.string();
+                    }
+                    catch(const std::exception& e){return e.what();}
+                }));
+                if(running.size()>=workers){finish(running.front());running.pop_front();}
+            }
+            while(!running.empty()){finish(running.front());running.pop_front();}
+        }
+        {
+            // Written last, so a texture that failed has no map line.
+            std::ofstream mtl(written.mtl,std::ios::binary);
+            OE::WriteMtl(mtl,builder.scene,header);
+            if(!mtl)throw std::runtime_error("Cannot write "+written.mtl.string());
+        }
+        return written;
+    }
+    size_t OeMeshTriangles(const OeBuilder& builder)
+    {
+        size_t triangles=0;
+        for(const auto& instance:builder.scene.instances)triangles+=builder.scene.meshes[instance.mesh].triangles.size();
+        return triangles;
+    }
 }
 
 Json ExportMapObj(const Json& options)
@@ -389,68 +489,91 @@ Json ExportMapObj(const Json& options)
         throw std::runtime_error(selectedOnly?"Nothing selected to export: select static meshes or BSP surfaces, or untick Selection only."
                                              :"The map has no built geometry to export. Build it first.");
 
-    std::filesystem::create_directories(folder);
-    const std::string header=stem+" from the Chaos Theory editor, RE+ " RE_PLUS_VERSION;
-    OE::Totals totals;
-    {
-        std::ofstream obj(folder/(stem+".obj"),std::ios::binary);
-        if(!obj)throw std::runtime_error("Cannot write "+(folder/(stem+".obj")).string());
-        totals=OE::WriteObj(obj,builder.scene,centimetres/100.0,stem+".mtl",header);
-        if(!obj)throw std::runtime_error("Could not finish "+(folder/(stem+".obj")).string());
-    }
-
-    // Textures: read on this thread (the engine is not thread safe), decoded
-    // and compressed by workers.
-    int written=0;
-    std::vector<std::string> failed;
-    if(withTextures && !builder.textureObjects.empty())
-    {
-        std::filesystem::create_directories(folder/"textures");
-        const size_t workers=std::max(2u,std::min(8u,std::thread::hardware_concurrency()));
-        std::deque<std::pair<int,std::future<std::string>>> running;
-        auto finish=[&](std::pair<int,std::future<std::string>>& job){
-            auto error=job.second.get();
-            if(error.empty())++written;
-            else{failed.push_back(Path(builder.textureObjects[job.first])+": "+error);builder.scene.textures[job.first].file.clear();}
-        };
-        for(size_t i=0;i<builder.textureObjects.size();++i)
-        {
-            auto& texture=builder.scene.textures[i];
-            OeTextureData data;
-            try{data=builder.TextureData(builder.textureObjects[i]);}
-            catch(const std::exception& e){failed.push_back(Path(builder.textureObjects[i])+": "+e.what());texture.file.clear();continue;}
-            const auto path=folder/texture.file;
-            const bool alpha=texture.alpha;
-            running.emplace_back(static_cast<int>(i),std::async(std::launch::async,[data=std::move(data),path,alpha]()->std::string{
-                try
-                {
-                    auto image=OE::Decode(data.format,data.width,data.height,data.bytes.data(),data.bytes.size(),data.palette);
-                    const auto png=OE::Png(image,alpha,OeDeflate);
-                    std::ofstream out(path,std::ios::binary);
-                    out.write(png.data(),static_cast<std::streamsize>(png.size()));
-                    return out?std::string():"cannot write "+path.string();
-                }
-                catch(const std::exception& e){return e.what();}
-            }));
-            if(running.size()>=workers){finish(running.front());running.pop_front();}
-        }
-        while(!running.empty()){finish(running.front());running.pop_front();}
-    }
-    {
-        // Written last, so a texture that failed has no map line.
-        std::ofstream mtl(folder/(stem+".mtl"),std::ios::binary);
-        OE::WriteMtl(mtl,builder.scene,header);
-        if(!mtl)throw std::runtime_error("Cannot write "+(folder/(stem+".mtl")).string());
-    }
-    for(const auto& line:failed)Logger::log("Export Map to OBJ: texture left out: "+line);
-    size_t triangles=0;
-    for(const auto& instance:builder.scene.instances)triangles+=builder.scene.meshes[instance.mesh].triangles.size();
+    const auto written=OeWrite(builder,folder,stem,centimetres,withTextures);
+    for(const auto& line:written.failed)Logger::log("Export Map to OBJ: texture left out: "+line);
+    const size_t triangles=OeMeshTriangles(builder);
     const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
     Logger::log("Export Map to OBJ: "+std::to_string(builder.scene.polygons.size())+" BSP polygons, "+std::to_string(actors)+" static mesh actors ("
         +std::to_string(builder.scene.meshes.size())+" meshes), "+std::to_string(builder.scene.materials.size())+" materials, "
-        +std::to_string(written)+" textures in "+std::to_string(seconds)+" s to "+folder.string());
-    return {{"obj",(folder/(stem+".obj")).string()},{"mtl",(folder/(stem+".mtl")).string()},
+        +std::to_string(written.textures.size())+" textures in "+std::to_string(seconds)+" s to "+folder.string());
+    return {{"obj",written.obj.string()},{"mtl",written.mtl.string()},
             {"polygons",builder.scene.polygons.size()},{"hiddenPolygons",hidden},{"actors",actors},{"meshes",builder.scene.meshes.size()},
-            {"meshTriangles",triangles},{"faces",totals.faces},{"vertices",totals.vertices},{"objects",totals.objects},
-            {"materials",builder.scene.materials.size()},{"textures",written},{"texturesFailed",failed.size()},{"seconds",seconds}};
+            {"meshTriangles",triangles},{"faces",written.totals.faces},{"vertices",written.totals.vertices},{"objects",written.totals.objects},
+            {"materials",builder.scene.materials.size()},{"textures",written.textures.size()},{"texturesFailed",written.failed.size()},{"seconds",seconds}};
+}
+
+// MCP mesh.export (McpLifecycle.cpp checks the folder first): one static
+// mesh at its own origin, the selection's meshes each at their own origin
+// (local), or the selection or the map as Export Map to OBJ writes them
+// (world), with materials named by their full path. A file the export would
+// replace is refused unless overwrite.
+Json ExportMeshObj(const Json& options)
+{
+    const auto started=std::chrono::steady_clock::now();
+    const auto folder=Authoring::Utf8Path(options.at("folder").get<std::string>());
+    const bool local=options.value("local",false),selection=options.value("selection",false),withTextures=options.value("textures",true);
+    const auto meshPath=options.value("mesh",std::string());
+    const double centimetres=options.value("centimetres",1.0);
+    if(folder.empty() || folder.is_relative())throw std::runtime_error("mesh.export writes into a folder given by its full path.");
+    if(!std::isfinite(centimetres) || centimetres<=0 || centimetres>100000)throw std::runtime_error("centimetres is a positive number of centimetres per Unreal unit.");
+    OeBuilder builder;
+    builder.withTextures=withTextures;
+    builder.pathNames=true;
+    std::string stem;
+    Address mesh=0;
+    int hidden=0,actors=0;
+    if(!meshPath.empty())
+    {
+        mesh=Find(meshPath);
+        if(!mesh || !IsA(mesh,"StaticMesh"))throw std::runtime_error("No loaded static mesh "+meshPath+". Load its package first; map_query what:\"assets\" lists the loaded ones.");
+        if(!builder.Local(mesh))throw std::runtime_error(meshPath+" has no triangles the editor can read.");
+        stem=OE::SafeName(NameOf(mesh));
+    }
+    else
+    {
+        if(!local)hidden=builder.Bsp(selection);
+        actors=builder.Actors(selection,local);
+        if(builder.scene.polygons.empty() && builder.scene.instances.empty())
+            throw std::runtime_error(local?"No static mesh actor is selected: select the actors whose meshes to export."
+                                     :selection?"Nothing selected to export: select static mesh actors or BSP surfaces.":"The map has no built geometry to export. Build it first.");
+        const auto file=MapFile();
+        stem=local && builder.scene.instances.size()==1?builder.scene.instances.front().name
+             :OE::SafeName(file.empty()?std::string("Map"):Authoring::Utf8Text(Authoring::Utf8Path(file).stem()));
+    }
+    // Every file it would write, checked before any is written.
+    if(!options.value("overwrite",false))
+    {
+        std::vector<std::filesystem::path> files{folder/(stem+".obj"),folder/(stem+".mtl")};
+        if(withTextures)for(const auto& texture:builder.scene.textures)if(!texture.file.empty())files.push_back(folder/Authoring::Utf8Path(texture.file));
+        for(const auto& file:files)
+        {
+            std::error_code error;
+            if(std::filesystem::exists(file,error))
+                throw Mcp::Bridge::Error(Mcp::Bridge::Code::Refused,Authoring::Utf8Text(file)+" exists. Pass overwrite: true to replace the export's files, or leave out out for a new folder.","exists");
+        }
+    }
+    const auto written=OeWrite(builder,folder,stem,centimetres,withTextures);
+    for(const auto& line:written.failed)Logger::log("mesh.export: texture left out: "+line);
+    const double scale=centimetres/100.0;
+    const auto extent=OE::SceneExtent(builder.scene),inFile=OE::FileExtent(extent,scale);
+    auto box=[](const OE::Extent& e){return e.empty?Json():Json{{"min",e.min},{"max",e.max}};};
+    // The materials by index, as the .mtl names them, with the object each came from.
+    std::vector<Address> sources(builder.scene.materials.size(),0);
+    for(const auto& [material,index]:builder.materials)sources[static_cast<size_t>(index)]=material;
+    Json materials=Json::array(),textures=Json::array();
+    for(size_t i=0;i<builder.scene.materials.size();++i)
+    {
+        const auto& m=builder.scene.materials[i];
+        Json row={{"name",m.name},{"material",sources[i]?Path(sources[i]):std::string()}};
+        if(m.texture>=0 && !builder.scene.textures[static_cast<size_t>(m.texture)].file.empty())row["texture"]=builder.scene.textures[static_cast<size_t>(m.texture)].file;
+        materials.push_back(std::move(row));
+    }
+    for(const auto& file:written.textures)textures.push_back(Authoring::Utf8Text(folder/Authoring::Utf8Path(file)));
+    Json result={{"obj",Authoring::Utf8Text(written.obj)},{"mtl",Authoring::Utf8Text(written.mtl)},{"textures",textures},{"texturesFailed",written.failed},
+                 {"space",local?"local":"world"},{"objects",written.totals.objects},{"vertices",written.totals.vertices},{"faces",written.totals.faces},
+                 {"triangles",OeMeshTriangles(builder)},{"polygons",builder.scene.polygons.size()},{"hiddenPolygons",hidden},{"actors",actors},
+                 {"meshes",builder.scene.meshes.size()},{"bounds",box(extent)},{"fileBounds",box(inFile)},{"metresPerUnit",scale},{"materials",materials},
+                 {"seconds",std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count()}};
+    if(mesh)result["mesh"]=Path(mesh);
+    return result;
 }

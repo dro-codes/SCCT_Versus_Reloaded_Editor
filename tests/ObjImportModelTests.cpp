@@ -1,6 +1,8 @@
-// Import OBJ: the OBJ and MTL readers, the axes, the convex hull builder, the splitter and the ASE
-// text. The import itself (textures, the editor's importer, placing) is checked in the editor.
+// Import OBJ: the OBJ and MTL readers, the axes, the convex hull builder, the splitter, the ASE
+// text, where place puts the parts, and the round trip from MCP mesh.export (ObjExportModel.h)
+// back in. The import itself (textures, the editor's importer, placing) is checked in the editor.
 #include "../Reloaded.Editor/ObjImportModel.h"
+#include "../Reloaded.Editor/ObjExportModel.h"
 #include <iostream>
 #include <random>
 #include <source_location>
@@ -425,6 +427,92 @@ int main()
             Check(hull.faces.size() == 12 && hull.vertices.size() == 8, "hull triangles 2V - 4 in the file");
             Check(Contains(text, "\r\n") && Count(text, "*MESH_FACE ") == 13, "CRLF lines, 13 faces");
             Check(Throws([] { Ase(Mesh{}); }), "a mesh needs triangles");
+        }
+
+        // ---- placing: at, rotation and drawScale as the Map JSON create writes them
+        {
+            using Fields = std::vector<std::pair<std::string, std::string>>;
+            Placement p;
+            p.at = {128, -64.5, 1e-9};
+            auto props = PlacedProperties(p);
+            Check(props.size() == 1 && props[0].name == "Location" && props[0].fields == Fields{{"X", "128"}, {"Y", "-64.5"}, {"Z", "0"}}, "a point alone: Location");
+            p.turned = true;
+            p.rotation = {0, 16384, -100};
+            p.scale = {2};
+            props = PlacedProperties(p);
+            Check(props.size() == 3 && props[1].name == "Rotation" && props[1].fields == Fields{{"Pitch", "0"}, {"Yaw", "16384"}, {"Roll", "-100"}}, "rotation in Unreal units");
+            Check(props[2].name == "DrawScale" && props[2].value == "2" && props[2].fields.empty(), "one number is DrawScale");
+            p.scale = {1, 2.25, 0.5};
+            props = PlacedProperties(p);
+            Check(props[2].name == "DrawScale3D" && props[2].fields == Fields{{"X", "1"}, {"Y", "2.25"}, {"Z", "0.5"}}, "three are DrawScale3D");
+            Check(Decimal(1.0 / 3) == "0.333333" && Decimal(-2) == "-2" && Decimal(-4e-7) == "0" && Decimal(std::nan("")) == "0" && Decimal(1e300).size() == 301,
+                  "numbers as Map JSON text");
+            p.scale = {1, 2};
+            Check(Throws([&] { PlacedProperties(p); }, "one number"), "two scale numbers");
+            p.scale = {0};
+            Check(Throws([&] { PlacedProperties(p); }, "positive"), "a zero scale");
+            p.scale = {};
+            p.at = {2e6, 0, 0};
+            Check(Throws([&] { PlacedProperties(p); }, "1,000,000"), "a point off the map");
+            p.at = {0, 0, std::nan("")};
+            Check(Throws([&] { PlacedProperties(p); }, "at is a point"), "not a number");
+            p.at = {};
+            p.rotation = {0, 700000, 0};
+            Check(Throws([&] { PlacedProperties(p); }, "ten turns"), "more than ten turns");
+        }
+
+        // ---- the MCP round trip: mesh.export writes a mesh at its own origin in metres, Z up,
+        //      (X, -Y, Z) x 0.01; objimport.import with scale 100 and up z reads it back in place,
+        //      each face the same way out, its material by its full path.
+        {
+            namespace OE = Workflow::ObjExport;
+            OE::Scene scene;
+            OE::Mesh m;
+            m.positions = {{-50, 20, 0}, {-50, 120, 10}, {50, 20, 40}, {60, 130, 5}};
+            m.uvs = {{0, 0}, {0, 1}, {1, 0}, {1, 1}};
+            OE::Mesh::Triangle a, b;
+            a.v = {0, 1, 2};
+            a.t = {0, 1, 2};
+            b.v = {2, 1, 3};
+            b.t = {2, 1, 3};
+            m.triangles = {a, b};
+            scene.meshes.push_back(m);
+            scene.materials.push_back({"Aqua_STM.Metal.Plate01", -1});
+            OE::Instance instance;
+            instance.name = "Crate";
+            instance.mesh = 0;
+            instance.slots = {0};
+            scene.instances.push_back(instance);
+            std::ostringstream out;
+            OE::WriteObj(out, scene, 0.01, "Crate.mtl", "t");
+            Options o;
+            o.scale = 100;
+            o.up = Up::Z;
+            o.collision = Collision::None;
+            const auto back = Build(ParseObj(out.str()), o, "Crate");
+            Check(back.mesh.triangles.size() == 2 && back.mesh.slots == std::vector<std::string>{"Aqua_STM.Metal.Plate01"}, "two triangles, the material by its full path");
+            const auto box = Bounds(back.mesh);
+            Check(Near(box[0], -50) && Near(box[1], 20) && Near(box[2], 0) && Near(box[3], 60) && Near(box[4], 130) && Near(box[5], 40), "the same box in Unreal units");
+            for (const auto& t : m.triangles)
+            {
+                // Unreal's front: (c - a) x (b - a) out of the mesh (ObjExport); the import's (p1 - p0) x (p2 - p0).
+                const auto& pa = m.positions[static_cast<size_t>(t.v[0])];
+                const Vec3 front = Cross(Sub(m.positions[static_cast<size_t>(t.v[2])], pa), Sub(m.positions[static_cast<size_t>(t.v[1])], pa));
+                bool found = false;
+                for (const auto& r : back.mesh.triangles)
+                {
+                    bool same = true;
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        bool corner = false;
+                        for (const auto& q : r.p) corner = corner || (Near(q[0], m.positions[static_cast<size_t>(t.v[c])][0]) && Near(q[1], m.positions[static_cast<size_t>(t.v[c])][1]) &&
+                                                                      Near(q[2], m.positions[static_cast<size_t>(t.v[c])][2]));
+                        same = same && corner;
+                    }
+                    if (same) found = Dot(Cross(Sub(r.p[1], r.p[0]), Sub(r.p[2], r.p[0])), front) > 0;
+                }
+                Check(found, "each triangle comes back with its corners, facing the same way");
+            }
         }
         std::cout << "ObjImportModelTests: " << checks << " checks passed\n";
         return 0;

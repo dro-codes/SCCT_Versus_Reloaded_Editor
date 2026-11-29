@@ -250,7 +250,7 @@ namespace
         std::error_code error;
         if (!fs::is_regular_file(file, error)) throw std::runtime_error(fileText + " does not exist or is not a file.");
         p.source = {{"file", fileText}};
-        static const std::vector<std::string> meshOnly{"scale", "up"}, textureOnly{"format", "mips", "masked", "alpha", "lodSet"};
+        static const std::vector<std::string> meshOnly{"scale", "up", "method", "collision", "split"}, textureOnly{"format", "mips", "masked", "alpha", "lodSet"};
         for (const auto& key : texture ? meshOnly : textureOnly)
             if (Has(item, key.c_str())) throw std::runtime_error(key + " is for " + (texture ? "staticmesh" : "texture") + " items.");
         p.name = String(item, "name", Import::Ids::Clean(Media::Utf8(file.stem())));
@@ -310,6 +310,30 @@ namespace
         }
         else
         {
+            // An OBJ goes through RE+'s Import OBJ Mesh (convex hulls, parts
+            // past the collision limit, the .mtl's textures) unless method
+            // "ase" asks for the conversion here and STATICMESH IMPORT.
+            const auto method = String(item, "method", ext == ".obj" ? "objimport" : "ase");
+            if (method != "objimport" && method != "ase") throw std::runtime_error("method is objimport (RE+'s Import OBJ Mesh, the default for .obj) or ase.");
+            if (method == "objimport" && ext != ".obj") throw std::runtime_error("method objimport reads .obj files; " + (ext.empty() ? std::string("this file") : ext) + " imports with method ase.");
+            const auto collision = String(item, "collision");
+            static const std::set<std::string> objCollision{"none", "box", "polygons", "groups", "parts", "file"}, aseCollision{"auto", "hulls", "triangles"};
+            if (!collision.empty() && !(method == "objimport" ? objCollision : aseCollision).count(collision))
+                throw std::runtime_error(method == "objimport" ? "collision with objimport is none, box, polygons, groups, parts (the default: a hull per connected part) or file (the OBJ's UCX_ objects)."
+                                                               : "collision with method ase is auto, hulls (the file's MCDCX_ objects) or triangles.");
+            if (Has(item, "split") && method != "objimport") throw std::runtime_error("split is for method objimport.");
+            if (method == "objimport")
+            {
+                // The editor reads the OBJ, its .mtl and their images where they are.
+                p.op = "objimport.import";
+                p.args = {{"file", fileText}, {"package", p.package}, {"name", p.name}, {"split", Bool(item, "split", true)}};
+                if (Has(item, "scale")) p.args["scale"] = Number(item, "scale", 1);
+                if (Has(item, "up")) p.args["up"] = String(item, "up");
+                if (!collision.empty()) p.args["collision"] = collision;
+                if (!p.group.empty()) p.args["group"] = p.group;
+                p.file = fileText;
+                return p;
+            }
             p.op = "asset.mesh";
             if (ext == ".obj")
             {
@@ -343,8 +367,10 @@ namespace
                 p.source["mesh"] = ase.info;
             }
             else if (ext != ".ase")
-                throw std::runtime_error("Static meshes import from .ase files, or .obj (converted to ASE here). Export " + (ext.empty() ? std::string("the model") : ext) + " to OBJ or ASE first.");
+                throw std::runtime_error("Static meshes import from .obj files (RE+'s Import OBJ Mesh, or method ase) or .ase files. Export " +
+                                         (ext.empty() ? std::string("the model") : ext) + " to OBJ or ASE first.");
             p.args = {{"package", p.package}, {"name", p.name}};
+            if (!collision.empty()) p.args["collision"] = collision;
         }
         // The editor's importer reads plain ASCII paths without quotes.
         if (p.pending.empty() && !Bridge::EngineSafePath(readable))
@@ -359,6 +385,25 @@ namespace
         p.args["file"] = readable;
         if (!p.group.empty()) p.args["group"] = p.group;
         return p;
+    }
+    // objimport.preview before objimport.import: what Import OBJ Mesh would
+    // make (parts, hulls, collision, materials, warnings), refused here when
+    // it cannot (too many triangles without split) or a part's name is
+    // taken, as the editor never replaces a mesh.
+    Json PreviewObj(ToolContext& c, const Prepared& p)
+    {
+        const auto preview = Call(c, "objimport.preview", p.args, {}, false, 300000);
+        if (!preview.is_object()) throw std::runtime_error("objimport.preview did not describe " + p.file + "; is the DLL from the same RE+ release?");
+        const auto error = preview.value("error", std::string());
+        if (!error.empty()) throw std::runtime_error(error);
+        for (const auto& part : preview.value("parts", Json::array()))
+            if (part.is_object() && part.value("exists", false))
+                throw Bridge::Error(Bridge::Code::Refused,
+                                    p.package + (p.group.empty() ? "" : "." + p.group) + "." + part.value("name", std::string()) +
+                                        " already exists. Import under a new name: a mesh is never replaced, as the actors using it would change with no Undo "
+                                        "(actors_edit replace_mesh then swaps the placed copies).",
+                                    "exists");
+        return preview;
     }
     ToolResult AssetsImport(const Json& a, ToolContext& c)
     {
@@ -406,7 +451,15 @@ namespace
         if (dryRun)
         {
             Json rows = Json::array();
-            for (const auto& p : plan) rows.push_back(describe(p));
+            for (const auto& p : plan)
+            {
+                auto row = describe(p);
+                // What Import OBJ Mesh would make: a read, which changes nothing.
+                if (p.op == "objimport.import")
+                    try { row["preview"] = PreviewObj(c, p); }
+                    catch (const std::exception& e) { row["error"] = e.what(); o.warnings.push_back("items[" + std::to_string(p.item) + "] " + p.Path() + ": " + e.what()); }
+                rows.push_back(row);
+            }
             o.summary = "Would import " + what + " into " + Join(packages) + (save ? " and save them" : "") + "; nothing was changed or written.";
             o.extra["plan"] = rows;
             o.next.push_back(Next("assets_import", "Run it for real (without dryRun)."));
@@ -424,6 +477,8 @@ namespace
             c.progress(static_cast<double>(items.size() + i), static_cast<double>(items.size()) * 2, "Importing " + p.Path());
             try
             {
+                const bool obj = p.op == "objimport.import";
+                if (obj) PreviewObj(c, p);
                 const auto result = Call(c, p.op, p.args, label, false, 300000);
                 Json created = describe(p);
                 created.erase("args");
@@ -431,9 +486,21 @@ namespace
                 if (p.kind == "texture") created["texture"] = reported("texture");
                 else
                 {
-                    auto mesh = reported("mesh");
+                    // Import OBJ Mesh makes one mesh per part.
+                    Json parts = Json::array();
+                    if (obj && result.is_object())
+                        for (const auto& part : result.value("parts", Json::array()))
+                            if (part.is_object() && part.contains("path") && part.at("path").is_string()) parts.push_back("StaticMesh'" + part.at("path").get<std::string>() + "'");
+                    auto mesh = parts.empty() ? reported("mesh") : parts.at(0).get<std::string>();
                     if (mesh.find('\'') == std::string::npos) mesh = "StaticMesh'" + mesh + "'";
                     created["mesh"] = mesh;
+                    if (parts.size() > 1) created["meshes"] = parts;
+                    if (obj && result.is_object())
+                    {
+                        created["collision"] = {{"mode", result.value("collisionMode", std::string())}, {"hulls", result.value("hulls", 0)}, {"parts", parts.size()}};
+                        for (const auto& w : result.value("warnings", Json::array()))
+                            if (w.is_string()) o.warnings.push_back("items[" + std::to_string(p.item) + "] " + p.Path() + ": " + w.get<std::string>());
+                    }
                     ++meshes;
                 }
                 created["result"] = result;
@@ -486,6 +553,9 @@ namespace
         o.summary = "Imported " + std::to_string(o.created.size()) + " of " + std::to_string(plan.size()) + " (" + what + ") into " + Join(packages) +
                     (saved.empty() ? std::string(save ? "; no package was saved (warnings)." : "; not saved.") : "; saved " + Join(saved) + ".");
         if (meshes) o.next.push_back(Next("level_build", "Place the meshes: geometry.meshes [{id, mesh: \"StaticMesh'<Package>.<Name>'\", at, yaw}] (the created[].mesh values), or environment objects for damageable props."));
+        if (meshes)
+            o.next.push_back(Next("actors_edit", "A new version of a placed mesh: swap its placed copies with edits [{action: \"replace_mesh\", from: <the old mesh>, to: <created[].mesh>}], "
+                                                 "one Undo step (scct://docs/tool-reference#static-meshes)."));
         if (o.created.size() > meshes) o.next.push_back(Next("level_build", "Use the textures: a piece's or polygon's material/texture \"<Package>.<Group>.<Name>\" (the created[].texture values), or geometry.surfaces after a build."));
         o.next.push_back(Next("map_file", "Save the map, which refers to these packages; they ship with it (release)."));
         o.extra["failures"] = failures;
@@ -548,12 +618,14 @@ void RegisterImportTools(Registry& registry)
             "- texture: .tga, .bmp, .pcx or .dds with power-of-two sides up to 8192 import as they are; PNG, JPEG, GIF and TIFF with power-of-two "
             "sides become TGA first (image_convert resizes others). format DXT1 (default), DXT3, DXT5 (default with alpha) or RGBA8; mips; alpha "
             "(ALPHATEXTURE: keep transparency); masked (1-bit cut-outs); lodSet.\n"
-            "- staticmesh: .ase imports as it is; .obj becomes ASE here (one object, faces triangulated, UVs and usemtl materials kept, map_Kd from the "
-            ".mtl as each material's bitmap) with up y (default) or z and scale (100 for OBJ files in metres). Other formats: export to OBJ first.\n"
+            "- staticmesh: .obj goes through RE+'s Import OBJ Mesh (objimport): collision none, box, polygons, groups, "
+            "parts (default: a convex hull per connected part) or file (UCX_ objects); split (default true) past 5,512 triangles; the .mtl's "
+            "map_Kd textures. up y (default) or z, scale (100 for metres; scale 100 and up z for a mesh.export file). method ase makes it one ASE object "
+            "here instead (collision auto, hulls or triangles), as an .ase imports. Other formats: export to OBJ first.\n"
             "save (default true) saves each package that received an asset; replacing an existing package file needs overwrite (it is backed up first). "
-            "Files the editor cannot read by path (non-ASCII) are copied to the work folder. dryRun checks every item and converts nothing. Imports are "
-            "not Undo steps (they live in packages). Returns created[] with each texture's \"Package.Group.Name\" and each mesh's "
-            "\"StaticMesh'Package.Name'\" for the spec (geometry.meshes, materials).";
+            "Files the editor cannot read by path (non-ASCII) are copied to the work folder. dryRun checks every item (an OBJ's preview too) and "
+            "converts nothing. Imports are not Undo steps (they live in packages). Returns created[] with each texture's \"Package.Group.Name\" and "
+            "each mesh's \"StaticMesh'Package.Name'\" (meshes: every part) for the spec (geometry.meshes, materials).";
         Json item = S::Object(
             {{"kind", S::Enum({"texture", "staticmesh"}, "What the file becomes.")},
              {"file", S::String("Full path of the image or model file.")},
@@ -566,7 +638,10 @@ void RegisterImportTools(Registry& registry)
              {"alpha", S::Boolean("texture: keep the alpha channel (ALPHATEXTURE). Default false.")},
              {"lodSet", S::Integer("texture: LOD set 0-15.", 0, 15)},
              {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "staticmesh from OBJ: multiply sizes (100 for metres). Default 1."}}},
-             {"up", S::Enum({"y", "z"}, "staticmesh from OBJ: the file's up axis. Default y.")}},
+             {"up", S::Enum({"y", "z"}, "staticmesh from OBJ: the file's up axis. Default y.")},
+             {"method", S::Enum({"objimport", "ase"}, "staticmesh from OBJ. Default objimport.")},
+             {"collision", S::Enum({"none", "box", "polygons", "groups", "parts", "file", "auto", "hulls", "triangles"}, "objimport: the first six; ase: the last three.")},
+             {"split", S::Boolean("objimport: split past 5,512 triangles. Default true.")}},
             {"kind", "file"}, "One texture or static mesh.");
         t.inputSchema = S::Mutating(S::Input({{"items", S::Array(item, "The assets to import (1-64).", 64)},
                                               {"save", S::Boolean("Save each package that received an asset. Default true.")},
