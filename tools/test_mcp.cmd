@@ -31,6 +31,9 @@ if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpObjectModelTests.cpp Reloaded.Editor\WorkflowModel.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpObjectModelTests.exe"
 if not "%errorlevel%"=="0" goto failed
 "%TEMP%\McpObjectModelTests.exe"
+cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\McpBrushEditModelTests.cpp Reloaded.Editor\RecoveredPolygonImport.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\McpBrushEditModelTests.exe"
+if not "%errorlevel%"=="0" goto failed
+"%TEMP%\McpBrushEditModelTests.exe"
 if not "%errorlevel%"=="0" goto failed
 cl /nologo /std:c++20 /W4 /WX /EHsc /MT /O2 /bigobj /utf-8 tests\MapCheckJsonModelTests.cpp /Fo"%TEMP%\\" /Fe"%TEMP%\MapCheckJsonModelTests.exe"
 if not "%errorlevel%"=="0" goto failed

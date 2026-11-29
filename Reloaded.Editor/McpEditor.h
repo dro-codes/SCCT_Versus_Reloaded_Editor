@@ -52,4 +52,11 @@ namespace Workflow::Editor
     // "LG"), points as the Map Design element tool orders them.
     Json AddGeometricEvent(const std::string& command, const Json& points);
     Json DeleteGeometricEvent();
+    // brush.polygons {brush, space, max}: a brush's polygons, read without a
+    // selection (McpBrushEditModel.h Describe). brush.setvertices {brush,
+    // edits, space, before, builder}: its vertices moved in one Undo step the
+    // way vertex.snap moves them, once the checks pass; apply false is the
+    // dry run, which checks and writes nothing.
+    Json BrushPolygons(const Json& request);
+    Json SetBrushVertices(const Json& request, bool apply);
 }

@@ -221,7 +221,7 @@ namespace
     std::string Target(const Json& args)
     {
         auto pathOf=[](const Json& value){return value.is_object()?value.value("path",std::string()):value.is_string()?value.get<std::string>():std::string();};
-        for(const char* key:{"actor","objective","mission","alarm","detector","owner","event","snapshot"})
+        for(const char* key:{"actor","brush","objective","mission","alarm","detector","owner","event","snapshot"})
             if(args.contains(key))
             {
                 const auto& value=args.at(key);
@@ -604,6 +604,11 @@ void RegisterCore()
     {
         return Editor::TextureSurfaces(q.at("texture").get<std::string>(),q.value("surfaces",Json()),List(q,"brushes","brush"),List(q,"faces","face"));
     });
+    // A brush's geometry vertex by vertex, with nothing selected
+    // (McpBrushEditModel.h): read, and moved once every check passes. Its dry
+    // run makes those checks (Bridge::PreviewsItself) and writes nothing.
+    Add("brush.polygons",[](const Json& q)->Json{return Editor::BrushPolygons(q);});
+    Add("brush.setvertices",[](const Json& q)->Json{return Editor::SetBrushVertices(q,!Current().dryRun);});
     // Map Design's library: metadata only, which a plan that fails puts back.
     Add("design.register",[](const Json& q)->Json{return WorkflowTools::RegisterDesignPieces(q.at("pieces"),q.value("elements",Json::array()));});
     Add("design.unregister",[](const Json& q)->Json{return {{"unregistered",WorkflowTools::UnregisterDesignPieces(q.at("members"))}};});

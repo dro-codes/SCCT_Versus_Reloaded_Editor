@@ -521,3 +521,181 @@ Json SetObjectProperties(const std::string& path,const Json& properties,const Js
     Call(object,0x44);transaction.Commit();
     return InspectResolved(object);
 }
+// brush.polygons and brush.setvertices (McpBrushEditModel.h): a brush's
+// polygons as its FPolys hold them (actor +0x238 UModel, +0x50 UPolys, data
+// +0x28 and count +0x2c, 0x14c each: vertices +0x18, PolyFlags +0x140, vertex
+// count +0x148), no selection needed, and vertex moves written as vertex.snap
+// writes them.
+namespace
+{
+    namespace BrushEdit = Mcp::BrushEdit;
+    // A brush by identity, path or object name; the builder brush too.
+    Address McpBrushActor(const Json& given)
+    {
+        if(given.is_object())
+        {
+            if(!given.contains("path") || !given.contains("class") || !given.at("path").is_string() || !given.at("class").is_string())
+                BrushEdit::Invalid("brush is an identity {path, class}, a path such as MyLevel.Brush3, or an object name.");
+            const auto a=ResolveIdentity(given);
+            if(!a)BrushEdit::Invalid("No actor "+given.at("path").get<std::string>()+" of class "+given.at("class").get<std::string>()+" is in the map.","not_found");
+            return a;
+        }
+        if(!given.is_string() || given.get<std::string>().empty())BrushEdit::Invalid("brush is an identity {path, class}, a path such as MyLevel.Brush3, or an object name.");
+        const auto wanted=Fold(given.get<std::string>());
+        std::vector<Address> named;
+        for(auto a:LiveActors())
+        {
+            if(Fold(Path(a))==wanted)return a;
+            if(Fold(NameOf(a))==wanted)named.push_back(a);
+        }
+        if(named.size()>1)BrushEdit::Invalid("\""+given.get<std::string>()+"\" names "+std::to_string(named.size())+" actors; give the brush's path.","ambiguous");
+        if(named.empty())BrushEdit::Invalid("No actor named \""+given.get<std::string>()+"\" is in the map.","not_found");
+        return named.front();
+    }
+    struct McpBrushRead { Address actor=0,model=0,polys=0; BrushEdit::Snapshot snapshot; };
+    // How a brush is read: for a read, with each polygon's material and
+    // texture alignment from the editor's own T3D export of the UPolys (as
+    // Magic Event's builder geometry exports it), when that export lists the
+    // same polygons; for an edit, refusing the builder brush unless asked
+    // and a brush whose location is locked.
+    enum class McpBrushUse { Read, Edit, EditBuilder };
+    McpBrushRead McpReadBrush(const Json& given,McpBrushUse use)
+    {
+        McpBrushRead r;r.actor=McpBrushActor(given);
+        auto& s=r.snapshot;
+        if(!IsA(r.actor,"Brush"))BrushEdit::Refuse(Path(r.actor)+" ("+Path(Read<Address>(r.actor+0x24))+") is not a brush: only brushes have polygons.","not_brush");
+        const auto live=LiveActors();
+        s.brush=Identity(r.actor);
+        s.builder=live.size()>1 && live[1]==r.actor;
+        s.csgOper=Read<unsigned char>(r.actor+0x34c);
+        s.csg=(s.csgOper==1 || s.csgOper==2) && !s.builder && !IsA(r.actor,"Volume") && !IsA(r.actor,"Mover");
+        if(auto p=Property(r.actor,"bLockLocation"))s.locked=(Read<unsigned>(r.actor+Read<int>(p+0x3c))&Read<unsigned>(p+0x64))!=0;
+        if(use==McpBrushUse::Edit && s.builder)
+            BrushEdit::Refuse(Path(r.actor)+" is the builder brush, the shape the next CSG operation adds. Pass builder: true to edit it.","builder_brush");
+        if(use!=McpBrushUse::Read && s.locked)BrushEdit::Refuse(Path(r.actor)+"'s location is locked (bLockLocation); unlock it first.","locked");
+        s.location=Position(r.actor);
+        try{s.rotation=RotationOf(r.actor);}catch(const std::exception&){}
+        try{const auto pivot=Read<std::array<float,3>>(Field(r.actor,"PrePivot"));s.prePivot={pivot[0],pivot[1],pivot[2]};}catch(const std::exception&){}
+        try{s.polyFlags=Read<unsigned>(Field(r.actor,"PolyFlags"));}catch(const std::exception&){}
+        r.model=Read<Address>(r.actor+0x238);r.polys=r.model?Read<Address>(r.model+0x50):0;
+        if(!r.polys || Read<int>(r.polys+0x2c)<=0)BrushEdit::Refuse(Path(r.actor)+" has no polygons.","no_polygons");
+        // The same ToWorld and ToLocal as the vertex tool and vertex.snap.
+        std::array<float,12> world{},local{};
+        Call<void*>(r.actor,0xac,world.data());Call<void*>(r.actor,0xa8,local.data());
+        s.toWorld=BrushEdit::FromFloats(world);s.toLocal=BrushEdit::FromFloats(local);
+        size_t index=0;
+        for(auto poly:Array(r.polys+0x28,0x14c))
+        {
+            const unsigned count=Read<unsigned short>(poly+0x148);
+            if(count<3 || count>BrushEdit::kMaxVertices)
+                throw std::runtime_error("Polygon "+std::to_string(index)+" of "+Path(r.actor)+" has "+std::to_string(count)+" vertices; brush polygons have 3 to 16.");
+            BrushEdit::Face face;face.flags=Read<unsigned>(poly+0x140);
+            for(unsigned k=0;k<count;++k)
+            {
+                const auto v=Read<std::array<float,3>>(poly+0x18+k*12);
+                for(float c:v)if(!std::isfinite(c) || std::abs(c)>10000000)throw std::runtime_error("Polygon "+std::to_string(index)+" of "+Path(r.actor)+" has a vertex out of range.");
+                face.vertices.push_back({v[0],v[1],v[2]});
+            }
+            s.faces.push_back(std::move(face));++index;
+        }
+        if(use==McpBrushUse::Read)
+            try
+            {
+                TextOutput output;
+                reinterpret_cast<int(__cdecl*)(void*,void*,void*,const char*,int)>(0x10ff6a40)(reinterpret_cast<void*>(r.polys),nullptr,&output,"t3d",0);
+                const auto exported=output.overflow?std::vector<BrushEdit::Exported>():BrushEdit::ParsePolyList(ConvertText(NormalizeExportNames(output.text),CP_ACP,CP_UTF8));
+                bool same=exported.size()==s.faces.size();
+                for(size_t i=0;same && i<exported.size();++i)same=exported[i].vertices==s.faces[i].vertices.size();
+                if(same)for(size_t i=0;i<exported.size();++i){s.faces[i].exported=true;s.faces[i].surface=exported[i];}
+            }
+            catch(const std::exception& e){Logger::log(std::string("MCP: brush.polygons could not read the brush's textures: ")+e.what());}
+        return r;
+    }
+    void McpNeed(const Json& request,const char* key,const char* what)
+    {
+        if(!request.contains(key) || request.at(key).is_null())BrushEdit::Invalid(std::string(request.value("op",std::string("brush op")))+" needs "+key+": "+what);
+    }
+}
+Json BrushPolygons(const Json& request)
+{
+    McpNeed(request,"brush","the brush's identity {path, class}, path or object name.");
+    const bool world=BrushEdit::World(request.value("space",Json()));
+    long long max=static_cast<long long>(BrushEdit::kDefaultShown);
+    if(request.contains("max") && !request.at("max").is_null())
+    {
+        if(!request.at("max").is_number_integer())BrushEdit::Invalid("max is how many polygons to list, 1 to "+std::to_string(BrushEdit::kMaxShown)+".");
+        max=request.at("max").get<long long>();
+        if(max<1 || max>static_cast<long long>(BrushEdit::kMaxShown))BrushEdit::Invalid("max is how many polygons to list, 1 to "+std::to_string(BrushEdit::kMaxShown)+".");
+    }
+    return BrushEdit::Describe(McpReadBrush(request.at("brush"),McpBrushUse::Read).snapshot,world,static_cast<size_t>(max));
+}
+// Refused before anything is written: the builder brush unless builder is
+// true, a brush whose location is locked, polygons changed since before (the
+// fingerprint brush.polygons gave), and what BrushEdit::Plan refuses. Written
+// as vertex.snap writes: Modify on the actor, its model and its UPolys, the
+// polygon array saved to GUndo (UPolys leaves its TTransArray out of its own
+// transaction record), the vertices, each changed polygon finalized and the
+// model's bounds refreshed (the vertex tool's release path), in one Undo step
+// or the plan's.
+Json SetBrushVertices(const Json& request,bool apply)
+{
+    McpNeed(request,"brush","the brush's identity {path, class}, path or object name.");
+    McpNeed(request,"edits","[{from: [x, y, z], to: [x, y, z]} or {polygon, vertex, to}].");
+    const bool world=BrushEdit::World(request.value("space",Json()));
+    const bool builder=request.contains("builder") && request.at("builder")==true;
+    auto r=McpReadBrush(request.at("brush"),builder?McpBrushUse::EditBuilder:McpBrushUse::Edit);
+    const auto& s=r.snapshot;
+    const auto path=s.brush.at("path").get<std::string>();
+    const auto local=BrushEdit::LocalPolygons(s);
+    const auto fingerprint=BrushEdit::Fingerprint(local);
+    if(request.contains("before") && !request.at("before").is_null())
+    {
+        const auto& before=request.at("before");
+        const auto expected=before.is_string()?before.get<std::string>():before.is_object()?before.value("fingerprint",std::string()):std::string();
+        if(expected.empty())BrushEdit::Invalid("before is the fingerprint brush.polygons gave (or its whole result).");
+        if(expected!=fingerprint)
+            throw Mcp::Bridge::Error(Mcp::Bridge::Code::Stale,path+"'s polygons changed since they were read. Read them again (brush.polygons) and repeat the edit against what is there now.","brush_changed");
+    }
+    BrushEdit::Brush brush;brush.polygons=local;brush.toWorld=s.toWorld;brush.toLocal=s.toLocal;brush.csg=s.csg;
+    const auto planned=BrushEdit::Plan(brush,request.at("edits"),world);
+    const auto count=std::to_string(planned.moved.size())+" vertices of "+std::to_string(planned.polygons.size())+" polygons of "+path;
+    Json result={{"brush",s.brush},{"space",world?"world":"local"},{"moved",planned.moved.size()},{"polygons",planned.polygons}};
+    if(planned.moved.empty())
+    {
+        result["fingerprint"]=fingerprint;
+        result["note"]="Every vertex the edits name is already there: nothing to move.";
+        return result;
+    }
+    const std::string kept=s.csg?(planned.convex?" The brush stays closed and convex.":planned.closed?" The brush stays closed.":""):"";
+    const std::string rebuild=" Rebuild geometry (map_build what:\"geometry\") to cut the BSP with the new shape; BSP surface indices change with the rebuild.";
+    if(!apply)
+    {
+        Json changes=Json::array();
+        for(const auto& m:planned.moved)
+        {
+            if(changes.size()>=BrushEdit::kDefaultShown)break;
+            changes.push_back({{"polygon",m.polygon},{"vertex",m.vertex},{"from",BrushEdit::TidyJson(world?BrushEdit::Transform(m.from,s.toWorld):m.from)},
+                               {"to",BrushEdit::TidyJson(world?BrushEdit::Transform(m.to,s.toWorld):m.to)}});
+        }
+        result["dryRun"]=true;result["changes"]=changes;
+        result["note"]="Moves "+count+"."+kept+rebuild;
+        return result;
+    }
+    Transaction transaction("Move brush vertices");
+    Modify(r.actor);Modify(r.model);Modify(r.polys);
+    // UPolys skips its TTransArray payload during UObject transaction serialization.
+    // Record the array separately, exactly as native MoveVertex and vertex.snap do.
+    auto undo=Read<Address>(0x11691d6c);if(!undo)throw std::runtime_error("Vertex Undo transaction is unavailable.");
+    const Address array=r.polys+0x28;
+    Call(undo,4,Read<Address>(array+12),array,0,Read<int>(array+4),0,0x14c,Address(0x10e0303b),Address(0x10e04c47));
+    const auto data=Read<Address>(array);
+    for(const auto& m:planned.moved)
+        Write(data+m.polygon*0x14c+0x18+m.vertex*12,std::array<float,3>{static_cast<float>(m.to[0]),static_cast<float>(m.to[1]),static_cast<float>(m.to[2])});
+    for(auto index:planned.polygons)reinterpret_cast<void(__cdecl*)(void*)>(0x10eb8d70)(reinterpret_cast<void*>(data+index*0x14c));
+    reinterpret_cast<void(__thiscall*)(void*)>(0x110ce0d0)(reinterpret_cast<void*>(r.model));
+    transaction.Commit();Redraw();
+    result["fingerprint"]=BrushEdit::Fingerprint(BrushEdit::LocalPolygons(McpReadBrush(s.brush,McpBrushUse::EditBuilder).snapshot));
+    result["rebuild"]=true;
+    result["note"]="Moved "+count+"."+kept+rebuild;
+    return result;
+}

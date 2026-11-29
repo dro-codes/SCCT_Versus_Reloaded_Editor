@@ -40,6 +40,7 @@ suites=(
     "McpRecoverModelTests|tests/McpRecoverModelTests.cpp"
     "McpAnalysisModelTests|tests/McpAnalysisModelTests.cpp -pthread"
     "McpObjectModelTests|tests/McpObjectModelTests.cpp $W"
+    "McpBrushEditModelTests|tests/McpBrushEditModelTests.cpp $P"
     "MapCheckJsonModelTests|tests/MapCheckJsonModelTests.cpp"
     "McpProtocolModelTests|tests/McpProtocolModelTests.cpp"
     "LevelSpecModelTests|tests/LevelSpecModelTests.cpp $W"

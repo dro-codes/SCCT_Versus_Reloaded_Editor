@@ -120,6 +120,7 @@ Coordinates and rotation:
 - Up to 16,384 polygons per brush.
 - CSG brushes take `CsgOper` (default `CSG_Add`) and `PolyFlags` properties.
 - Convexity and closure are **not** checked, but CSG needs closed, convex brushes. Rebuild geometry afterwards.
+- To move an existing brush's vertices without making a new one, `actors_edit` `move_vertices` checks both (`scct://docs/tool-reference`).
 
 **surface** (v2: `op, surfaces:[indices], texture`)
 - Applies a material to BSP surfaces by index, as Apply Texture does.

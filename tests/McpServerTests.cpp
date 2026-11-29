@@ -537,6 +537,73 @@ void MeshEdits()
     h.fake.On("usages",Json::array({row(six,"StaticMesh",false)}));
     refused({{"action","replace_mesh"},{"from","Generic_Ind.Caisses.Caisse01"},{"to","AquaD_STM.X"}},"No placed actor draws");
 }
+// A brush vertex by vertex: map_query what:"brush" reads brush.polygons, and
+// actors_edit move_vertices is a brush.setvertices step of its plan, its
+// vertices checked here before the editor sees them, with dryRun.
+void BrushVertices()
+{
+    Harness h;
+    const Json ramp{{"path","MyLevel.Ramp3"},{"class","Engine.Brush"}};
+    h.fake.On("brush.polygons",Json{{"brush",ramp},{"csg","add"},{"csgOper",1},{"location",{512,0,0}},{"rotation",{0,0,0}},{"space","local"},{"locked",false},
+                                    {"closed",true},{"convex",true},{"polygonCount",5},{"vertexCount",18},{"fingerprint","00112233aabbccdd"},{"polygons",Json::array()}});
+    auto read=h.Call("map_query",{{"what","brush"},{"name","Ramp3"},{"space","local"},{"limit",10}});
+    const auto* polygons=h.fake.Last("brush.polygons");
+    Check(read.at("isError")==false && polygons->args.at("brush")=="Ramp3" && polygons->args.at("space")=="local" && polygons->args.at("max")==10,
+          "map_query brush passes name, space and limit (as max) to brush.polygons");
+    Check(Text(read).find("MyLevel.Ramp3 (add, closed, convex): 5 polygons, 18 vertices in local space")!=std::string::npos && Text(read).find("move_vertices")!=std::string::npos,
+          "the summary says its shape and how to edit it");
+    Check(read.at("structuredContent").at("fingerprint")=="00112233aabbccdd","the result is brush.polygons'");
+    h.Call("map_query",{{"what","brush"},{"actor",ramp}});
+    Check(h.fake.Last("brush.polygons")->args.at("brush")==ramp && h.fake.Last("brush.polygons")->args.at("space")=="world" && !h.fake.Last("brush.polygons")->args.contains("max"),
+          "or actor, world space by default");
+    Check(h.Call("map_query",{{"what","brush"}}).at("isError")==true,"a brush needs a name");
+    h.fake.Clear("brush.polygons");
+    h.fake.Fail("brush.polygons",Bridge::Code::Refused,"MyLevel.Light1 (Engine.Light) is not a brush: only brushes have polygons.","not_brush");
+    auto light=h.Call("map_query",{{"what","brush"},{"name","Light1"}});
+    Check(light.at("isError")==true && Text(light).find("not_brush")!=std::string::npos,"the editor's refusal comes back with its reason");
+
+    h.fake.On("actors.query",Json{{"actors",Json::array({{{"path","MyLevel.Ramp3"},{"class","Engine.Brush"},{"name","Ramp3"}}})},{"total",1}});
+    h.fake.On("mcp.plan",[](const Json& args,const CallOptions& options)
+    {
+        if(options.dryRun)
+            return Json{{"preview",Json::array({{{"step","e1"},{"section","steps"},{"change","brush.setvertices"},{"target","MyLevel.Ramp3"},
+                                                 {"note","Moves 6 vertices of 4 polygons of MyLevel.Ramp3."},{"preview",{{"dryRun",true},{"moved",6}}}}})},
+                        {"plan",args},{"dryRun",true},{"ok",true}};
+        return Json{{"steps",{{"e1",{{"brush",{{"path","MyLevel.Ramp3"},{"class","Engine.Brush"}}},{"moved",6},{"polygons",{0,2,3,4}},{"rebuild",true}}}}},{"undo",{{"steps",1}}}};
+    });
+    // Raise the ramp's high edge by 64 (scct://docs/tool-reference's example).
+    const Json vertices=Json::array({{{"from",{1024,0,128}},{"to",{1024,0,192}}},{{"from",{1024,256,128}},{"to",{1024,256,192}}}});
+    auto dry=h.Call("actors_edit",{{"dryRun",true},{"edits",Json::array({{{"action","move_vertices"},{"actor","Ramp3"},{"vertices",vertices},{"before","00112233aabbccdd"}}})}});
+    const auto* plan=h.fake.Last("mcp.plan");
+    Check(dry.at("isError")==false && plan->dryRun && plan->args.at("dryRun")==true && plan->args.at("steps").size()==1,"a dry run is the plan's, which changes nothing");
+    const auto& step=plan->args.at("steps")[0];
+    Check(step.at("op")=="brush.setvertices" && step.at("args").at("brush")==ramp && step.at("args").at("edits")==vertices && step.at("args").at("space")=="world" &&
+          step.at("args").at("before")=="00112233aabbccdd","one brush.setvertices step: the resolved brush, the vertices as edits, world space, before");
+    Check(dry.at("structuredContent").at("preview")[0].at("change")=="brush.setvertices" && dry.at("structuredContent").at("undo").is_null(),"its preview row and no undo block");
+    auto applied=h.Call("actors_edit",{{"label","Raise the ramp"},{"edits",Json::array({{{"action","move_vertices"},{"actor","MyLevel.Ramp3"},{"vertices",vertices},{"space","local"}}})}});
+    const auto& r=applied.at("structuredContent");
+    Check(applied.at("isError")==false && h.fake.Last("mcp.plan")->args.at("steps")[0].at("args").at("space")=="local" && !h.fake.Last("mcp.plan")->args.at("steps")[0].at("args").contains("before"),
+          "space as given, no before unless given");
+    Check(r.at("undo").at("steps")==1 && r.at("changed")[0]=="MyLevel.Ramp3" && r.at("steps").at("e1").at("moved")==6,"one Undo step");
+    Check(r.at("next")[0].at("tool")=="map_build" && r.at("next")[0].at("args").at("what")=="geometry","a geometry rebuild comes next");
+    Check(r.at("warnings").dump().find("surface indices change")!=std::string::npos,"and BSP surface indices change with it");
+    // Vertices the editor would refuse to read never reach it.
+    const auto plans=h.fake.Count("mcp.plan");
+    auto bad=h.Call("actors_edit",{{"edits",Json::array({{{"action","move_vertices"},{"actor","Ramp3"},{"vertices",Json::array({{{"from",{0,0,0}}}})}}})}});
+    Check(bad.at("isError")==true && Text(bad).find("vertices[0] needs to")!=std::string::npos && Text(bad).find("MyLevel.Ramp3")!=std::string::npos && h.fake.Count("mcp.plan")==plans,
+          "a vertex with nowhere to go is refused before the editor");
+    auto none=h.Call("actors_edit",{{"edits",Json::array({{{"action","move_vertices"},{"actor","Ramp3"}}})}});
+    Check(none.at("isError")==true && Text(none).find("vertices is a list")!=std::string::npos && h.fake.Count("mcp.plan")==plans,"so is a move with no vertices");
+    auto space=h.Call("actors_edit",{{"edits",Json::array({{{"action","move_vertices"},{"actor","Ramp3"},{"vertices",vertices},{"space","up"}}})}});
+    Check(space.at("isError")==true && h.fake.Count("mcp.plan")==plans,"space is world or local");
+    // The editor's refusal (a polygon that would bend) comes back with its reason.
+    h.fake.Clear("mcp.plan");
+    h.fake.Fail("mcp.plan",Bridge::Code::Refused,"Plan step \"e1\" (brush.setvertices) failed: Polygon 4 would not be planar.","non_planar",
+                Json{{"failedStep","e1"},{"rolledBack",true},{"cause",{{"polygon",4},{"vertex",0},{"distance",15.409}}}});
+    auto bent=h.Call("actors_edit",{{"edits",Json::array({{{"action","move_vertices"},{"actor","Ramp3"},{"vertices",Json::array({{{"from",{1024,0,128}},{"to",{1024,0,192}}}})}}})}});
+    Check(bent.at("isError")==true && bent.at("structuredContent").at("reason")=="non_planar" && bent.at("structuredContent").at("details").at("cause").at("polygon")==4,
+          "refused non_planar, naming the polygon");
+}
 void Escape()
 {
     Harness h;
@@ -802,8 +869,8 @@ void OutputSchemas()
         total+=size;
         Check(size<4500,(t.at("name").get<std::string>()+" is "+std::to_string(size)+" bytes in tools/list").c_str());
     }
-    // 26,000 until map_query read the editor's analyses (stealth, reachability, performance).
-    Check(total<26450,("the session, query and escape tools take "+std::to_string(total)+" bytes").c_str());
+    // 26,000 until map_query read the editor's analyses (stealth, reachability, performance) and a brush's polygons, and actors_edit moved brush vertices.
+    Check(total<26800,("the session, query and escape tools take "+std::to_string(total)+" bytes").c_str());
 }
 // editor_undo with no arguments takes back this server's own calls, newest
 // first, and never undoes blindly.
@@ -998,7 +1065,7 @@ void Stub()
 }
 int main()
 {
-    try{Handshake();Errors();Batches();Lists();Status();Queries();Analyses();Screenshot();Mutations();ActorsEdit();MeshEdits();Escape();Resources();Approval();Cancellation();Launch();
+    try{Handshake();Errors();Batches();Lists();Status();Queries();Analyses();Screenshot();Mutations();ActorsEdit();MeshEdits();BrushVertices();Escape();Resources();Approval();Cancellation();Launch();
         OutputSchemas();UndoStack();CancelLaunch();ChangeNotices();Hints();OpsDoc();Stub();}
     catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
     std::cout<<"McpServer passed\n";

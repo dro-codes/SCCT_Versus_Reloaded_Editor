@@ -88,6 +88,7 @@
     <ClInclude Include="..\Reloaded.Editor\MapAuthoringModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\MapDesignModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\McpBridgeModel.h"><Filter>Shared Files</Filter></ClInclude>
+    <ClInclude Include="..\Reloaded.Editor\McpBrushEditModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\McpGuardModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\McpPlanModel.h"><Filter>Shared Files</Filter></ClInclude>
     <ClInclude Include="..\Reloaded.Editor\ObjectivePlayersModel.h"><Filter>Shared Files</Filter></ClInclude>

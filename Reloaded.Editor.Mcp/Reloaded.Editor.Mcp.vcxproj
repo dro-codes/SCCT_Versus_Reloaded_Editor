@@ -194,6 +194,7 @@
     <ClInclude Include="..\Reloaded.Editor\MapAuthoringModel.h" />
     <ClInclude Include="..\Reloaded.Editor\MapDesignModel.h" />
     <ClInclude Include="..\Reloaded.Editor\McpBridgeModel.h" />
+    <ClInclude Include="..\Reloaded.Editor\McpBrushEditModel.h" />
     <ClInclude Include="..\Reloaded.Editor\McpGuardModel.h" />
     <ClInclude Include="..\Reloaded.Editor\McpPlanModel.h" />
     <ClInclude Include="..\Reloaded.Editor\ObjectivePlayersModel.h" />

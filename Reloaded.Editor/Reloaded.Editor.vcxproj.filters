@@ -86,6 +86,7 @@
     <ClInclude Include="WorkflowTools.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpBridge.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpBridgeModel.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="McpBrushEditModel.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpEditor.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpGuardModel.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpObjectModel.h"><Filter>Header Files</Filter></ClInclude>
