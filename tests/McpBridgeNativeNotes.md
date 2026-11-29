@@ -126,6 +126,25 @@ What the section learned about the editor:
 - `view.screenshot` needs a visible viewport; the probe hides the editor, so
   the section shows the frame (without activating it) for the shot.
 
+## Brush vertices
+`[test] mcp_brush_vertices=1` (`run_native_map_recovery_test.ps1
+-McpBrushVerticesOnly`, which also sets `mcp_bridge_only`) runs
+`mcpBrushVertices` instead of the section, from `map.new`:
+
+| Case | Expected |
+|---|---|
+| Map JSON create of a 256 x 128 x 64 `geometry:"polygons"` brush and a light | both in `identities` |
+| `brush.polygons` with nothing selected, by identity, then by object name in local space | `csg` add, 6 polygons, 24 vertices, `closed` and `convex`; the same `fingerprint` both ways |
+| `brush.setvertices` raising the top edge along +X by 64, `dryRun` | `moved` 6 of 4 polygons, `undo.steps` 0 |
+| One of the two corners alone | `refused` / `non_planar`, `details.cause.polygon` |
+| `before` of zeros; a light; the builder brush without `builder` | `stale`; `refused` / `not_brush`; `refused` / `builder_brush` |
+| The same `brush.polygons` after all of them | equal to the first |
+| The raise | `moved` 6, 4 polygons, `rebuild`, `undo.steps` 1; read back, the six edge vertices 64 higher and the rest unmoved, still closed and convex, with the `fingerprint` the raise returned |
+| `undo.call`, then `redo.steps` | the box reads as before, then raised again |
+
+Not run in a real editor yet: the GUndo array record, the polygon finalize
+(0x10eb8d70) and the model bounds (0x110ce0d0) are those `vertex.snap` uses.
+
 ## End to end
 `tools/run_mcp_e2e.ps1` prepares the disposable install as
 `run_native_map_recovery_test.ps1` does (copies of System's files, junctions to

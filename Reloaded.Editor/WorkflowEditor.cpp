@@ -4,6 +4,7 @@
 #include "WorkflowEditor.h"
 #include "McpEditor.h"
 #include "McpBridgeModel.h"
+#include "McpBrushEditModel.h"
 #include "BrushGridSnapModel.h"
 #include "EmitterLibraryModel.h"
 #include "EmitterLibraryDefaults.gen.h"

@@ -323,7 +323,7 @@ checked in full, with the JSON pointer of any problem.
 
 | Tool | Purpose and main arguments |
 | --- | --- |
-| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges` or `spec`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema`; `assets` takes `kind` and `query`; `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. Read-only. |
+| `map_query` | Reads the map. `what`: `summary`, `actors`, `actor`, `level`, `schema`, `assets`, `wiring`, `spawns`, `missions`, `security`, `cameras`, `lights`, `stages`, `design`, `ges`, `spec` or `brush`. `actors` filters by `classes`, `tags`, `names`, `near {at, radius}`, `box {min, max}`, `selected`, with `fields` (names or `"all"`), `limit` and `cursor`; `actor` takes `actor` (path, name or `{path, class}`) and `includeSchema`; `assets` takes `kind` and `query`; `brush` takes `name` (or `actor`), `space` (`world` or `local`) and `limit`, and lists one brush's polygons (`brush.polygons`); `recovery` reads a recovered map's Recovery Report (the open map's, or `file`'s without the editor) with `category`, `limit` and `offset`. Read-only. |
 | `view_screenshot` | A PNG of a viewport: `viewport` (`perspective` or `top`), `maxEdge` (64-2048, default 1024), `camera {location, rotation}`, `frame` (actors), or `preset`: `overview`, `spawn:spy`, `spawn:merc`, `objective:<name>`. The camera is put back afterwards. |
 | `plan_render` | A top-down plan PNG, north up, of a `spec` or `path` (a `.level.json`, or `scct://examples/<name>`; offline) or of the live map (neither): pieces, brushes, spawns in team colours, objectives, cameras, security, lights, Event links and zones. `maxEdge`, `options` (`storey`, `labels`, `grid`, `legend`, `actorLabels`, `cones`, `title`). |
 
@@ -369,7 +369,7 @@ are listed as standing and do not. Each description lists the fields;
 
 | Tool | Purpose and main arguments |
 | --- | --- |
-| `actors_edit` | Direct edits in one Undo step: `edits` of `{action, actor, ...}` with `action` `set` (`properties` in Map JSON form), `move` (`delta`), `turn` (`rotation`), `drop`, `copy` (`offsets`), `delete` (needs `allowDeletes: true`), `copy_properties` (`from`, `only`) or `rename_tag` (`tag`, renaming the Events that use it too). |
+| `actors_edit` | Direct edits in one Undo step: `edits` of `{action, actor, ...}` with `action` `set` (`properties` in Map JSON form), `move` (`delta`), `turn` (`rotation`), `drop`, `copy` (`offsets`), `delete` (needs `allowDeletes: true`), `copy_properties` (`from`, `only`), `rename_tag` (`tag`, renaming the Events that use it too) or `move_vertices` (`vertices`, `space`, `before`: a brush's vertices through `brush.setvertices`, checked to keep its polygons planar and convex and a closed, convex CSG brush so; `scct://docs/tool-reference`). |
 | `map_changes_apply` | A `scct.map-changes` `document` as written by hand ([MapAuthoring.md](MapAuthoring.md)), with `baseDirectory` for relative texture paths. Its `texture` and `save` operations write only the map's own packages, `<Map>_<name>` (or a texture into `MyLevel`): another package is refused as `refused` / `not_map_owned` (or `package_name`, `interface_package`), and any before the map's first save as `unsaved_map`. A `load` alone is allowed. |
 | `workflow_request` | One bridge op by name: `op` and `args`. `scct://docs/ops` lists every op with its policy and arguments; see [Bridge ops](#bridge-ops). |
 | `editor_exec` | One console `command`. Off unless `AllowRawExec=1` (else `refused` / `raw_exec_off`). Even then it is refused (see [Limits and safety](#limits-and-safety) for the whole list) for commands that quit, crash or relaunch the editor, run a file of commands, replace, save, load, import or export the map, packages or files, undo blindly or reach the sound driver (`denied_command`); a `FILE=` outside the work folder and `WriteRoots` (`outside_write_roots`); a `PACKAGE=` other than the map's own (`not_map_owned`); and more than one command (`invalid`). The description lists the editor's deny list. Console commands skip the stale checks and may not be undoable. |
@@ -504,8 +504,8 @@ enforces whatever the client asks:
 
 | Policy | Ops |
 | --- | --- |
-| Read | `editor.state`, `log.tail`, `approval.status`, `blob.read`, `blob.free`, `actors`, `actors.query`, `map`, `map.file`, `settings.inspect`, `authoring.mapid`, `authoring.schema`, `authoring.export`, `authoring.preview`, `assets.search`, `view.screenshot`, `view.capture`, `view.restore`, `mapcheck.run`, `lighting.budget`, `scene.trace`, `ge.list`, `object.inspect`, `mapsettings.get`, `mcp.sidecar.get`, `props.copy`, `design.pieces`, `design.scene`, `design.grid`, `design.view`, `design.bspowners`, `design.builds`, `design.spawns`, `design.clearances`, `placement.selection`, `security.actors`, `light.list`, `objective.actors`, `stage.actors`, `stage.read`, `stage.preview`, `optimise.report`, `magic.classes`, `magic.assets`, `magic.inspect`, `magic.json.export`, `camera.snapshot`, `brush.visibility`, `usages`, `connections`, `surface.brushes`, `mesh.bounds`, `brush.snap.bounds`, `vertex.selection`, `stairs.state`, `tag.preview`, `assembly.capture`, `emitterlib.list`, `emitterlib.packs`, `emitterlib.cache`, `emitterlib.problems`, `emitterlib.categories`, `emitterlib.selected`, `emitterlib.capture`, `skins.settings`, `objectiveplayers.state`, `conveyor.state`, `mover.selected`, `mover.state`, `mover.outline`, `mover.candidates`, `prefab.counts`, `prefab.instances`, `prefab.selectinstance`, `prefab.selectall`, `objimport.preview` |
-| Undoable | `mcp.plan`, `undo.call`, `undo.steps`, `redo.steps`, `authoring.apply`, `select`, `design.block`, `design.blockbatch`, `design.align`, `design.layer`, `design.polyflags`, `design.repairflags`, `design.sendtolast`, `design.flags`, `design.group`, `design.translate`, `design.lift`, `design.tempstart`, `design.register`, `design.unregister`, `mcp.sidecar.set`, `placement.drop`, `placement.move`, `placement.turn`, `placement.copy`, `props.paste`, `start.create`, `alarm.locks`, `security.create`, `security.sensor`, `security.link`, `security.outputs`, `security.unlink`, `security.delete`, `security.move`, `stage.apply`, `objectiveplayers.set`, `objectiveplayers.playlevel`, `objectiveplayers.targets`, `conveyor.add`, `conveyor.sync`, `camera.order`, `camera.add`, `magic.component`, `magic.key`, `magic.json.import`, `magic.edit`, `magic.create`, `magic.link`, `objective.add`, `replace`, `tag.rename`, `assembly.place`, `emitterlib.place`, `brush.visibility.set`, `builder.fit`, `builder.fit.brush`, `vertex.portal`, `vertex.snap`, `brush.snap`, `stairs.smooth`, `stairs.remove`, `settings.edit`, `ge.add`, `surface.texture`, `ge.delete`, `mover.path`, `mover.settings`, `mover.wire`, `prefab.place`, `prefab.update`, `prefab.break` |
+| Read | `editor.state`, `log.tail`, `approval.status`, `blob.read`, `blob.free`, `actors`, `actors.query`, `map`, `map.file`, `settings.inspect`, `authoring.mapid`, `authoring.schema`, `authoring.export`, `authoring.preview`, `assets.search`, `view.screenshot`, `view.capture`, `view.restore`, `mapcheck.run`, `lighting.budget`, `scene.trace`, `ge.list`, `object.inspect`, `mapsettings.get`, `mcp.sidecar.get`, `props.copy`, `design.pieces`, `design.scene`, `design.grid`, `design.view`, `design.bspowners`, `design.builds`, `design.spawns`, `design.clearances`, `placement.selection`, `security.actors`, `light.list`, `objective.actors`, `stage.actors`, `stage.read`, `stage.preview`, `optimise.report`, `magic.classes`, `magic.assets`, `magic.inspect`, `magic.json.export`, `camera.snapshot`, `brush.visibility`, `usages`, `connections`, `surface.brushes`, `mesh.bounds`, `brush.snap.bounds`, `brush.polygons`, `vertex.selection`, `stairs.state`, `tag.preview`, `assembly.capture`, `emitterlib.list`, `emitterlib.packs`, `emitterlib.cache`, `emitterlib.problems`, `emitterlib.categories`, `emitterlib.selected`, `emitterlib.capture`, `skins.settings`, `objectiveplayers.state`, `conveyor.state`, `mover.selected`, `mover.state`, `mover.outline`, `mover.candidates`, `prefab.counts`, `prefab.instances`, `prefab.selectinstance`, `prefab.selectall`, `objimport.preview` |
+| Undoable | `mcp.plan`, `undo.call`, `undo.steps`, `redo.steps`, `authoring.apply`, `select`, `design.block`, `design.blockbatch`, `design.align`, `design.layer`, `design.polyflags`, `design.repairflags`, `design.sendtolast`, `design.flags`, `design.group`, `design.translate`, `design.lift`, `design.tempstart`, `design.register`, `design.unregister`, `mcp.sidecar.set`, `placement.drop`, `placement.move`, `placement.turn`, `placement.copy`, `props.paste`, `start.create`, `alarm.locks`, `security.create`, `security.sensor`, `security.link`, `security.outputs`, `security.unlink`, `security.delete`, `security.move`, `stage.apply`, `objectiveplayers.set`, `objectiveplayers.playlevel`, `objectiveplayers.targets`, `conveyor.add`, `conveyor.sync`, `camera.order`, `camera.add`, `magic.component`, `magic.key`, `magic.json.import`, `magic.edit`, `magic.create`, `magic.link`, `objective.add`, `replace`, `tag.rename`, `assembly.place`, `emitterlib.place`, `brush.visibility.set`, `builder.fit`, `builder.fit.brush`, `vertex.portal`, `vertex.snap`, `brush.snap`, `brush.setvertices`, `stairs.smooth`, `stairs.remove`, `settings.edit`, `ge.add`, `surface.texture`, `ge.delete`, `mover.path`, `mover.settings`, `mover.wire`, `prefab.place`, `prefab.update`, `prefab.break` |
 | File | `map.new`, `map.open`, `map.save`, `map.recover`, `asset.texture`, `asset.mesh`, `package.save`, `object.set`, `interface.texture`, `minimap.apply`, `uas.build`, `mapsettings.set`, `optimise.release`, `conveyor.prepare`, `emitterlib.save`, `emitterlib.delete`, `emitterlib.update`, `objimport.import`, `prefab.save` |
 | Build | `design.build`, `build.all` |
 | Process | `editor.quit`, `play.level` (needs `AllowPlay=1`) |
@@ -552,6 +552,25 @@ Arguments of the ops made for the MCP server (the others take the shapes
 - `surface.texture {texture, surfaces | brushes, faces}`: faces named by where
   their normal points (`floor`, `ceiling`, `+X`, `-X`, `+Y`, `-Y`; a carved
   room's east wall faces west, `-X`).
+- `brush.polygons {brush, space, max}`: one brush's polygons, with nothing
+  selected (`brush` an identity, path or object name; the builder brush too;
+  `space` `world`, the default, or `local`): `{brush, csg, csgOper, location,
+  rotation, space, locked, closed, convex, polygonCount, vertexCount,
+  fingerprint, polygons:[{index, vertices, normal, flags, texture}]}`, in
+  local space each polygon's `origin`, `textureU`, `textureV` and `pan` too.
+- `brush.setvertices {brush, edits, space, before, builder}`: `edits` of
+  `{from, to}` (every vertex within 0.1 of `from`, in every polygon, so shared
+  edges stay closed) or `{polygon, vertex, to}`, written as `vertex.snap`
+  writes vertices, in one Undo step or the plan's. Nothing is written unless
+  each changed polygon stays whole, facing the same way, planar within 0.1
+  and convex, and a CSG brush that was closed and convex stays so: else
+  `refused` / `degenerate`, `flipped`, `non_planar`, `non_convex` or
+  `not_closed` with `details.polygon`; also `not_brush`, `builder_brush`
+  (without `builder: true`), `locked`; `invalid` / `no_vertex`,
+  `conflicting_edits`; `stale` / `brush_changed` when `before` (the
+  fingerprint read) no longer matches. Its dry run makes every check and
+  lists the moves. The BSP keeps the old shape until a geometry build, which
+  renumbers its surfaces.
 - `scene.trace {segments:[{from, to}]}`: `{hits:[{hit, at, normal, actor}]}`.
 - `map.new {discard}`, `map.open {path, discard}`, `map.save {path,
   overwrite}`, `build.all {}`, `editor.quit {discard}`. `map.open` refuses a
@@ -1007,6 +1026,11 @@ what follows as the current state, not a promise:
 - **Recovery.** `map_recover` and `map_query what:"recovery"` are tested
   against a stubbed editor and a Recovery.txt in the editor's format; the
   `map.recover` op has not yet run a recovery in a real editor over the pipe.
+- **Brush vertices.** `map_query what:"brush"` and `actors_edit`
+  `move_vertices` (`brush.polygons`, `brush.setvertices`) are tested against
+  a stubbed editor, and their checks by `McpBrushEditModelTests`; the native
+  probe's case (`-McpBrushVerticesOnly`: a box brush, a top edge raised,
+  undone) has not yet run in a real editor.
 - **Restarting the editor.** `editor_restart` needs the editor to close without
   a question; if one appears (for example about unsaved changes), answer it,
   or restart the editor yourself when told.

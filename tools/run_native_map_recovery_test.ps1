@@ -21,6 +21,9 @@ param(
     # cancel at an early stage, then a real recovery and its report. A large
     # map takes minutes: raise TimeoutSeconds.
     [string]$McpRecoverSource,
+    # Only brush.polygons and brush.setvertices over the bridge: a box brush,
+    # its top edge raised after a dry run and the refusals, undone and redone.
+    [switch]$McpBrushVerticesOnly,
     [switch]$ImportBaseline,
     [switch]$ReopenOnly,
     [switch]$RootOutside,
@@ -57,6 +60,8 @@ param(
     [ValidateRange(0, 10)][int]$CancelAtStage = -1
 )
 $ErrorActionPreference = 'Stop'
+# A focused part of the MCP bridge section, run as it is.
+if ($McpBrushVerticesOnly) { $McpBridgeOnly = [switch]$true }
 if ($McpRecoverSource) {
     if ($SourceMap -or $GenerateFixture -or $ReopenOnly) { throw 'McpRecoverSource is the source map of its own test.' }
     $SourceMap = $McpRecoverSource
@@ -167,6 +172,7 @@ stair_smooth_only=$([int][bool]$StairSmoothOnly)
 optimise_only=$([int][bool]$OptimiseAssetsOnly)
 mcp_bridge_only=$([int][bool]($McpBridgeOnly -or $McpRecoverSource))
 mcp_recover_source=$(if ($McpRecoverSource) { $inputMap } else { '' })
+mcp_brush_vertices=$([int][bool]$McpBrushVerticesOnly)
 import_baseline=$([int][bool]$ImportBaseline)
 reopen_only=$([int][bool]$ReopenOnly)
 root_outside=$([int][bool]$RootOutside)

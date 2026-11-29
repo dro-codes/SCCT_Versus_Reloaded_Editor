@@ -893,9 +893,10 @@ the built header with the Python script's output.
 | `McpPlanModelTests` | `mcp.plan` checks: section order, `$bind` pointers, single ops wrapped as plans, refused ops. |
 | `McpOpCoverageTests` | Every op the editor answers has a policy row, and every row names an op the editor answers (it reads the DLL's sources). The bridge's refusals in `Reloaded.Editor/McpSafetyModel.h`: map-owned packages for imports and Map JSON `texture`/`save`, release folders inside `Releases`, the work folder and `WriteRoots`, and `exec`'s deny list read word by word as the console reads it, with its `FILE=`, `PACKAGE=` and one-command rules. The dialog watchdog's button (by control id, translated labels, OK only alone, closed when none is safe). No DLL source calls `std::min`/`std::max` while `windows.h`'s macros are live, and every Level Properties name the level spec compiler writes is one `settings.edit` accepts. |
 | `McpRecoverModelTests` | `map.recover`'s pure part (`Reloaded.Editor/McpRecoverModel.h`): the source and destination a request names (bare names, `Packages\...`, full paths, `..` folded), the compiled-map test `map.open` refuses by, every file a recovery writes and a free name when one is taken, imported packages nothing installed provides, the request's checks (`recoverLights` defaulting to `[MapRecovery] RecoverLights`), one progress message per change of stage or percent, and the replies (counts, including what RE+ 2.9 left out or stood in for and where the stripped lights came from, rows capped at `maxRows`, categories, the dry run). Also run by `tools\test_workflow_tools.cmd`. |
+| `McpBrushEditModelTests` | `brush.polygons` and `brush.setvertices`' pure part (`Reloaded.Editor/McpBrushEditModel.h`): world and local transforms through the actor's FCoords, polygon normals, planarity and convexity (darts, bow ties, pentagrams, T-junction points), the editor's polygon cleanup, closed brushes (T-junctions close, gaps do not) and convex ones, edits parsed and resolved (`{from, to}` moving every coincident vertex, `{polygon, vertex, to}` one; no_vertex, conflicting_edits), every refusal with the polygon at fault (degenerate, flipped, non_planar, non_convex, not_closed, held only to what a CSG brush was), the fingerprint, the editor's T3D export of a UPolys read back, the result `brush.polygons` returns, and the two ops' policies. |
 | `MapCheckJsonModelTests` | Map Check rows and summary as JSON (`mapcheck.run`). |
 | `McpProtocolModelTests` | JSON-RPC messages, protocol version negotiation, capabilities, tool and resource JSON, argument checking against schemas. |
-| `McpServerTests` | The server over strings against a FakeBridge: handshake, lists, the session, query and escape tools, resources, prompts, progress, approval, busy and stale replies, cancellation, launch and restart. |
+| `McpServerTests` | The server over strings against a FakeBridge: handshake, lists, the session, query and escape tools (`map_query what:"brush"` and `actors_edit` `move_vertices` with its dry run among them), resources, prompts, progress, approval, busy and stale replies, cancellation, launch and restart. |
 | `LevelSpecModelTests` | Spec shape checks with JSON pointers, and `Resources/schemas/level-spec.schema.json` equal to the schema the code checks (`--write-schema` rewrites it). |
 | `LevelSpecCompilerTests` | The Versus starter's pieces equal to Map Design's, every section's wiki defaults, plan order, the Map JSON documents, `$bind` shapes, incremental builds, diagnostics at JSON pointers for values the editor cannot take (such as an SMagicEvent delay beyond a day), and the golden plan and render in `tests/mcp/golden` (`--write-golden` rewrites them). |
 | `LevelRulesModelTests` | Every rule in the catalogue has a failing fixture (and all but the summary a passing one), cites a wiki page with a digest, and has the right draft and release severities. |
@@ -955,6 +956,19 @@ editable map. A large map takes minutes: raise `-TimeoutSeconds`.
 
 ```powershell
 ./tools/run_native_map_recovery_test.ps1 -EditorDll ./bin/Reloaded.Editor.dll -McpRecoverSource <Game>/Packages/Maps/OffsD.sdc -TimeoutSeconds 3600
+```
+
+`-McpBrushVerticesOnly` runs `brush.polygons` and `brush.setvertices` over the
+same pipe instead, from a new map: a box brush made with Map JSON is read with
+nothing selected (closed, convex, CSG add, by path and by object name); the
+dry run of raising its top edge by 64, one corner alone (`non_planar`), a
+stale `before`, a light (`not_brush`) and the builder brush (`builder_brush`)
+change nothing; the raise is one Undo step that `brush.polygons` reads back
+(the six edge vertices 64 higher, the rest unmoved, still closed and convex),
+and `undo.call` and `redo.steps` take it back and put it back.
+
+```powershell
+./tools/run_native_map_recovery_test.ps1 -EditorDll ./bin/Reloaded.Editor.dll -McpBrushVerticesOnly
 ```
 
 The end-to-end run starts the editor through the launcher with `-reMcp` in the

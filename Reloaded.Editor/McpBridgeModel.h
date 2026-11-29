@@ -134,6 +134,8 @@ namespace Mcp::Bridge
             {"emitterlib.cache", P::Read, true}, {"emitterlib.problems", P::Read, true}, {"emitterlib.categories", P::Read, true},
             {"emitterlib.selected", P::Read, true}, {"emitterlib.capture", P::Read, true}, {"skins.settings", P::Read, true},
             {"objectiveplayers.state", P::Read, true}, {"conveyor.state", P::Read, true},
+            // Brush geometry vertex by vertex, without a selection (McpBrushEditModel.h).
+            {"brush.polygons", P::Read, true},
             // Mover Workbench, linked prefabs and OBJ import reads (WorkflowTools.cpp, Lumbridge 2.9.x).
             {"mover.selected", P::Read, true}, {"mover.state", P::Read, true}, {"mover.outline", P::Read, true},
             {"mover.candidates", P::Read, true}, {"prefab.counts", P::Read, true}, {"prefab.instances", P::Read, true},
@@ -160,7 +162,7 @@ namespace Mcp::Bridge
             {"assembly.place", P::Undoable, true}, {"emitterlib.place", P::Undoable, true},
             {"brush.visibility.set", P::Undoable, true}, {"builder.fit", P::Undoable, true}, {"builder.fit.brush", P::Undoable, true},
             {"vertex.portal", P::Undoable, true}, {"vertex.snap", P::Undoable, true}, {"brush.snap", P::Undoable, true},
-            {"stairs.smooth", P::Undoable, true}, {"stairs.remove", P::Undoable, true},
+            {"stairs.smooth", P::Undoable, true}, {"stairs.remove", P::Undoable, true}, {"brush.setvertices", P::Undoable, true},
             {"settings.edit", P::Undoable, true}, {"ge.add", P::Undoable, true}, {"ge.delete", P::Undoable, true}, {"surface.texture", P::Undoable, false},
             // Mover Workbench edits and linked-prefab map changes (WorkflowTools.cpp, Lumbridge 2.9.x).
             {"mover.path", P::Undoable, true}, {"mover.settings", P::Undoable, true}, {"mover.wire", P::Undoable, true},
@@ -198,8 +200,9 @@ namespace Mcp::Bridge
     // where stopping is safe (map.recover: before it starts saving).
     inline bool Cancellable(const std::string& op) { return op == "map.recover"; }
     // Ops whose dry run is their own: a plan's dry run runs their checks (the
-    // handler sees McpOps::Current().dryRun) instead of only listing them.
-    inline bool PreviewsItself(const std::string& op) { return op == "map.recover"; }
+    // handler sees McpOps::Current().dryRun) instead of only listing them:
+    // brush.setvertices refuses there an edit that would bend or open a brush.
+    inline bool PreviewsItself(const std::string& op) { return op == "map.recover" || op == "brush.setvertices"; }
 
     // Error codes a result can carry; the busy reasons say what to wait for.
     namespace Code

@@ -222,6 +222,22 @@ namespace
                                      Count(inspected.value("values", Json::object()).size(), "editable property", "editable properties") +
                                      ". Edit with actors_edit (action set); values are the before every edit must match.");
         }
+        if (what == "brush")
+        {
+            // brush.polygons (McpBrushEditModel.h); the builder brush too, by name.
+            const auto brush = Has(a, "name") ? a.at("name") : Has(a, "actor") ? a.at("actor") : Json();
+            if (brush.is_null()) return Fail("what brush needs name: the brush's path (MyLevel.Brush3), object name or {path, class}.");
+            Json q{{"brush", brush}, {"space", String(a, "space", "world")}};
+            if (Has(a, "limit")) q["max"] = (std::min)(limit, size_t{4096});
+            const auto r = Call(c, "brush.polygons", q);
+            std::string shape = r.value("csg", std::string("?")) + (r.value("closed", false) ? ", closed" : ", open");
+            if (r.contains("convex") && r.at("convex").is_boolean()) shape += r.at("convex").get<bool>() ? ", convex" : ", concave";
+            std::string text = (r.contains("brush") ? r.at("brush").value("path", std::string()) : std::string()) + " (" + shape + "): " +
+                               Count(r.value("polygonCount", size_t{0}), "polygon") + ", " + Count(r.value("vertexCount", size_t{0}), "vertex", "vertices") + " in " +
+                               r.value("space", std::string("world")) + " space";
+            if (r.value("truncated", false)) text += "; the first " + std::to_string(r.value("shown", size_t{0})) + " are listed (raise limit)";
+            return Ok(r, text + ". Move vertices with actors_edit move_vertices, before: its fingerprint (scct://docs/tool-reference).");
+        }
         if (what == "level")
         {
             auto settings = WithoutSchema(Call(c, "settings.inspect"), schema);
@@ -595,11 +611,14 @@ void RegisterQueryTools(Registry& registry)
             "- level (Level Properties), schema (property schemas, enum choices, writability of classes), assets (loaded assets of kind matching query), wiring "
             "(Tag/Event links, with the unresolved ones), spawns, missions, security, cameras, lights, stages (story sectors), design (blockout brushes with "
             "bounds), ges, spec (the level spec last applied).\n"
+            "- brush: one brush's polygons (name, space).\n"
             "- recovery: map_recover's Recovery Report for the open map or file (a recovered map or its Recovery.txt; offline): categories with what to do, "
             "rows by category, limit (200) and offset.";
         t.inputSchema = S::Input(
-            {{"what", S::Enum({"summary", "actors", "actor", "level", "schema", "assets", "wiring", "spawns", "missions", "security", "cameras", "lights", "stages", "design", "ges", "spec", "recovery"},
+            {{"what", S::Enum({"summary", "actors", "actor", "level", "schema", "assets", "wiring", "spawns", "missions", "security", "cameras", "lights", "stages", "design", "ges", "spec", "brush", "recovery"},
                               "What to read.")},
+             {"name", {{"type", "string"}}},
+             {"space", {{"enum", {"world", "local"}}}},
              {"classes", S::Array({{"type", "string"}}, "actors: class names or paths (IsA). schema: the classes.")},
              {"tags", {{"type", "array"}, {"items", {{"type", "string"}}}}},
              {"names", {{"type", "array"}, {"items", {{"type", "string"}}}}},

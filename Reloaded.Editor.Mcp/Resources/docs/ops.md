@@ -65,6 +65,7 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `surface.brushes`
 - `mesh.bounds`
 - `brush.snap.bounds` {surfaces}
+- `brush.polygons` {brush (identity, path or object name; the builder brush too), space: world (default) | local, max (256, at most 4096 polygons)} → {brush, csg (add, subtract, active, ...), csgOper, location, rotation, prePivot, polyFlags, space, locked, closed, convex, polygonCount, vertexCount, fingerprint, polygons: [{index, vertices, normal, flags, texture, origin, textureU, textureV, pan}], truncated, shown, notes}; nothing needs to be selected; the texture alignment (origin, textureU, textureV, pan) is listed in local space only, as a polygons brush in Map JSON takes it. Refused: not_brush, no_polygons; invalid: not_found, ambiguous (a name several actors have)
 - `vertex.selection`
 - `stairs.state` {surfaces}
 - `tag.preview` {actor, tag}
@@ -151,6 +152,7 @@ Every op that changes something runs as a one-step plan, so approval, dry runs, 
 - `vertex.portal`
 - `vertex.snap` {axes}
 - `brush.snap` {axes, surfaces}
+- `brush.setvertices` {brush, edits: [{from: [x, y, z], to} (every vertex within 0.1 of from, in every polygon, so shared edges stay closed) | {polygon, vertex, to} (that vertex alone)], space: world (default) | local, before (brush.polygons' fingerprint), builder (true to edit the builder brush)} → {brush, space, moved, polygons, fingerprint, rebuild, note}; its dry run makes every check and returns {dryRun, moved, polygons, changes: [{polygon, vertex, from, to}], note}. Checked before anything is written: each changed polygon stays whole (degenerate), facing the same way (flipped), planar within 0.1 (non_planar) and convex (non_convex); a CSG brush that was closed stays closed (not_closed) and one that was convex stays convex (non_convex), details.polygon naming the polygon at fault. Also refused: not_brush, no_polygons, builder_brush, locked (bLockLocation); invalid: not_found, ambiguous, no_vertex, conflicting_edits; stale: brush_changed (before). The BSP keeps the old shape until a geometry build, whose surface indices differ
 - `stairs.smooth` {surfaces}
 - `stairs.remove` {surfaces}
 - `settings.edit` {snapshot (from settings.inspect), changes {property: value}}

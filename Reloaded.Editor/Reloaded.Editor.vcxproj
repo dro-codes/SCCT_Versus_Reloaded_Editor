@@ -218,6 +218,7 @@
     <ClInclude Include="WorkflowTools.h" />
     <ClInclude Include="McpBridge.h" />
     <ClInclude Include="McpBridgeModel.h" />
+    <ClInclude Include="McpBrushEditModel.h" />
     <ClInclude Include="McpEditor.h" />
     <ClInclude Include="McpGuardModel.h" />
     <ClInclude Include="McpOps.h" />

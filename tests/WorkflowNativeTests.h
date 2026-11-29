@@ -1251,11 +1251,124 @@ void RunWorkflowTests(HMODULE editorDll, const char* destination, bool restart=f
             client.Close();
             if(!enabledAtStart)SendMessageW(frameWindow,WM_COMMAND,enableServer,0);
         };
+        // brush.polygons and brush.setvertices over the bridge
+        // (run_native_map_recovery_test.ps1 -McpBrushVerticesOnly): a box
+        // brush made with Map JSON and read with nothing selected, its top
+        // edge raised (a dry run first, and the refusals, none of which
+        // writes), read again, then undone and redone.
+        auto mcpBrushVertices=[&]()
+        {
+            constexpr UINT enableServer=41720,requireApproval=41721; // McpBridge::kEnable, kRequireApproval
+            const auto ini=(directory/"Reloaded_Editor.ini").string();
+            auto setting=[&](const char* key){return GetPrivateProfileIntA("Mcp",key,0,ini.c_str())!=0;};
+            auto pick=[](const J& value,const char* pointer){const J::json_pointer at(pointer);return value.contains(at)?value.at(at):J();};
+            const bool enabledAtStart=setting("Enabled");
+            if(!enabledAtStart)SendMessageW(frameWindow,WM_COMMAND,enableServer,0);
+            if(setting("RequireApproval"))SendMessageW(frameWindow,WM_COMMAND,requireApproval,0);
+            require(setting("Enabled") && !setting("RequireApproval"),"the MCP server is on, without approval");
+            McpPipe::Client client;McpPipe::Worker worker;
+            auto bridge=[&](const std::string& op,const J& args,const J& options=J::object(),DWORD timeout=180000)
+            {
+                Record("workflow",("mcp "+op+" "+args.dump().substr(0,200)).c_str());
+                J reply;worker.Run([&]{reply=client.Call(op,args,options,timeout);},timeout+60000);
+                Record("mcp_reply",reply.dump().substr(0,4000).c_str());
+                return reply;
+            };
+            auto run=[&](const std::string& op,const J& args,const J& options=J::object())
+            {
+                const auto reply=bridge(op,args,options);
+                if(!McpPipe::Ok(reply))throw std::runtime_error(op+" over the bridge failed: "+reply.dump().substr(0,3000));
+                return reply.at("result");
+            };
+            auto refused=[&](const J& reply,const char* reason){return McpPipe::Code(reply)=="refused" && McpPipe::Reason(reply)==reason;};
+            worker.Run([&]{client.Open(GetCurrentProcessId(),20000);client.Hello("native-probe","1",10000);},60000);
+            run("map.new",{{"discard",true}});
+
+            // A 256 x 128 x 64 box brush at (512, 0, 0), wound as Map Design winds one, and a light.
+            J polygons=J::array();
+            const int corners[6][4]={{1,3,7,5},{0,4,6,2},{2,6,7,3},{0,1,5,4},{4,5,7,6},{0,2,3,1}};
+            for(const auto& face:corners)
+            {
+                J vertices=J::array();
+                for(int c:face)vertices.push_back({c&1?256:0,c&2?128:0,c&4?64:0});
+                polygons.push_back({{"vertices",vertices}});
+            }
+            const J document={{"format","scct.map-changes"},{"version",2},{"map","*"},{"description","MCP probe: a box brush"},{"operations",J::array({
+                {{"op","create"},{"id","Box"},{"class","Engine.Brush"},{"geometry","polygons"},{"polygons",polygons},{"properties",{{"Location",{{"X","512"},{"Y","0"},{"Z","0"}}}}}},
+                {{"op","create"},{"id","Lamp"},{"class","Engine.Light"},{"properties",{{"Location",{{"X","0"},{"Y","0"},{"Z","256"}}}}}}})}};
+            const auto created=run("authoring.apply",{{"document",document}},{{"label","probe box brush"}});
+            const auto box=pick(created,"/identities/Box"),lamp=pick(created,"/identities/Lamp");
+            require(box.is_object() && lamp.is_object(),"Map JSON makes the box brush and the light");
+            const auto selected=call({{"op","actors"},{"selected",true}}).size();
+            call({{"op","select"},{"actors",J::array()}});
+
+            // Read with nothing selected.
+            const auto before=run("brush.polygons",{{"brush",box}});
+            require(before.value("csg",std::string())=="add" && before.value("closed",false) && before.value("convex",false) && before.value("polygonCount",0)==6 &&
+                    before.value("vertexCount",0)==24 && before.value("space",std::string())=="world" && before.value("fingerprint",std::string()).size()==16,
+                    "brush.polygons reads the box with nothing selected: CSG add, six polygons, closed and convex, world space");
+            require(run("brush.polygons",{{"brush",box.at("path").get<std::string>().substr(box.at("path").get<std::string>().find('.')+1)},{"space","local"}}).value("fingerprint",std::string())==
+                    before.value("fingerprint",std::string()),"by object name too, and in local space with the same fingerprint");
+            // The top edge along +X: the corners with the highest X and Z, three polygons each.
+            double top=-1e9,east=-1e9;
+            for(const auto& p:before.at("polygons"))for(const auto& v:p.at("vertices")){top=(std::max)(top,v[2].get<double>());east=(std::max)(east,v[0].get<double>());}
+            std::set<std::string> edge;
+            for(const auto& p:before.at("polygons"))for(const auto& v:p.at("vertices"))if(v[0].get<double>()==east && v[2].get<double>()==top)edge.insert(v.dump());
+            require(edge.size()==2 && top-before.at("location")[2].get<double>()>0,"the box has one top edge along +X");
+            J edits=J::array();
+            for(const auto& text:edge){const auto v=J::parse(text);edits.push_back({{"from",v},{"to",{v[0],v[1],v[2].get<double>()+64}}});}
+
+            // Nothing is written by a dry run or a refusal.
+            const auto dry=bridge("brush.setvertices",{{"brush",box},{"edits",edits},{"before",before.at("fingerprint")}},{{"dryRun",true}});
+            require(McpPipe::Ok(dry) && pick(dry,"/result/dryRun")==true && pick(dry,"/result/moved")==6 && pick(dry,"/result/polygons").size()==4 && pick(dry,"/undo/steps")==0,
+                    "a dry run checks the raise (six vertices of four polygons) without an Undo step");
+            const auto bent=bridge("brush.setvertices",{{"brush",box},{"edits",J::array({edits[0]})}});
+            require(refused(bent,"non_planar") && pick(bent,"/error/details/cause/polygon").is_number() && pick(bent,"/undo/steps")==0,"one corner alone would bend the top: refused, non_planar, naming the polygon");
+            require(McpPipe::Code(bridge("brush.setvertices",{{"brush",box},{"edits",edits},{"before","0000000000000000"}}))=="stale","a before that no longer matches is stale");
+            require(refused(bridge("brush.polygons",{{"brush",lamp}}),"not_brush"),"a light is not a brush");
+            const auto actors=call({{"op","actors"}});
+            const J builder={{"path",actors[1].at("path")},{"class",actors[1].at("class")}};
+            const auto builderRead=bridge("brush.polygons",{{"brush",builder}});
+            require((McpPipe::Ok(builderRead) && pick(builderRead,"/result/builder")==true) || refused(builderRead,"no_polygons"),"the builder brush reads as such (or as empty)");
+            require(refused(bridge("brush.setvertices",{{"brush",builder},{"edits",J::array({{{"polygon",0},{"vertex",0},{"to",{0,0,0}}}})}}),"builder_brush"),"and is edited only when asked");
+            require(run("brush.polygons",{{"brush",box}})==before,"none of them changed the box");
+
+            // The raise: one Undo step, read back.
+            const auto raised=bridge("brush.setvertices",{{"brush",box},{"edits",edits},{"before",before.at("fingerprint")}},{{"label","probe raise the top edge"}});
+            require(McpPipe::Ok(raised) && pick(raised,"/result/moved")==6 && pick(raised,"/result/polygons").size()==4 && pick(raised,"/result/rebuild")==true && pick(raised,"/undo/steps")==1,
+                    "brush.setvertices raises the edge: six vertices of four polygons in one Undo step");
+            const auto after=run("brush.polygons",{{"brush",box}});
+            bool kept=after.at("polygons").size()==before.at("polygons").size();size_t raisedVertices=0;
+            for(size_t i=0;kept && i<before.at("polygons").size();++i)
+            {
+                const auto& was=before.at("polygons")[i].at("vertices");const auto& now=after.at("polygons")[i].at("vertices");
+                kept=was.size()==now.size();
+                for(size_t k=0;kept && k<was.size();++k)
+                    if(edge.count(was[k].dump())){++raisedVertices;kept=now[k][0]==was[k][0] && now[k][1]==was[k][1] && now[k][2].get<double>()==was[k][2].get<double>()+64;}
+                    else kept=now[k]==was[k];
+            }
+            require(kept && raisedVertices==6,"brush.polygons reads the edge 64 higher and every other vertex where it was");
+            require(after.value("closed",false) && after.value("convex",false) && after.at("fingerprint")==pick(raised,"/result/fingerprint") && after.at("fingerprint")!=before.at("fingerprint"),
+                    "still closed and convex, with the fingerprint the raise returned");
+            require(pick(run("undo.call",{{"call",raised.value("call",0u)}}),"/done")==1,"undo.call takes the raise back");
+            const auto undone=run("brush.polygons",{{"brush",box}});
+            require(undone.at("polygons")==before.at("polygons") && undone.at("fingerprint")==before.at("fingerprint"),"after Undo the box reads as before");
+            require(pick(run("redo.steps",{{"count",1}}),"/done")==1 && run("brush.polygons",{{"brush",box}}).at("polygons")==after.at("polygons"),"Redo puts the raise back");
+            Record("mcp_brush",(std::to_string(selected)+" selected after the create; fingerprints "+before.value("fingerprint",std::string())+" -> "+after.value("fingerprint",std::string())).c_str());
+            client.Close();
+            if(!enabledAtStart)SendMessageW(frameWindow,WM_COMMAND,enableServer,0);
+        };
         if(mcpOnly)
         {
             char recoverSource[MAX_PATH]{};
             GetPrivateProfileStringA("test","mcp_recover_source","",recoverSource,MAX_PATH,(directory/"native_recovery_test.ini").string().c_str());
             if(*recoverSource){mcpRecover(recoverSource);finish("MCP map.recover: map.open refused, refusals and dry runs, an early cancel, a recovery and its report");return;}
+            if(GetPrivateProfileIntA("test","mcp_brush_vertices",0,(directory/"native_recovery_test.ini").string().c_str()))
+            {
+                mcpBrushVertices();
+                finish("MCP brush vertices: brush.polygons with nothing selected, a box's top edge raised by brush.setvertices after its dry run and refusals, undone and redone");
+                return;
+            }
         }
         if(mcpOnly){mcpBridge();finish("MCP bridge: handshake, refusals, busy and stale replies, plans with rollback and Undo, blobs, map files, design records, builds, pictures and approval");return;}
         auto checkSurfaceBrushSelection=[&](size_t minimumBrushes)

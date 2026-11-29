@@ -2,6 +2,7 @@
 // op, and console commands. The intent tools and level_build cover most
 // work; these reach what they do not.
 #include "Common.h"
+#include "../../Reloaded.Editor/McpBrushEditModel.h"
 #include "../../Reloaded.Editor/McpSafetyModel.h"
 #include <set>
 
@@ -27,9 +28,10 @@ namespace
 
     // ----------------------------------------------------------- actors_edit
     // Each edit becomes part of one mcp.plan: set and delete as one version 3
-    // map-changes document (whose deletes run first), then moves, turns,
-    // property pastes, Tag renames, drops and, last, copies (which paste
-    // actors, so nothing may delete after them).
+    // map-changes document (whose deletes run first), then brush vertex moves
+    // (brush.setvertices, against the polygons as they were read), moves,
+    // turns, property pastes, Tag renames, drops and, last, copies (which
+    // paste actors, so nothing may delete after them).
     ToolResult ActorsEdit(const Json& a, ToolContext& c)
     {
         const auto edits = a.value("edits", Json::array());
@@ -52,7 +54,7 @@ namespace
         size_t at = 0;
         std::map<std::string, Json> updates;          // path -> {identity, properties}
         std::vector<std::string> updateOrder;
-        std::vector<Json> deletes, moves, turns, renames, pastes, drops, copies;
+        std::vector<Json> deletes, vertexMoves, moves, turns, renames, pastes, drops, copies;
         Json changed = Json::array(), warnings = Json::array();
         std::set<std::string> deleted;
         for (const auto& e : edits)
@@ -88,6 +90,21 @@ namespace
                 pastes.push_back({{"from", from}, {"target", identity}, {"only", e.value("only", Json::array())}});
             }
             else if (action == "drop") drops.push_back({{"actor", identity}, {"surface", e.value("surface", 0)}, {"align", e.value("align", false)}});
+            else if (action == "move_vertices")
+            {
+                // Checked here as the editor checks them, so a malformed list
+                // never reaches it; the geometry checks are the editor's.
+                const auto vertices = e.value("vertices", Json());
+                try
+                {
+                    BrushEdit::ParseEdits(vertices, "vertices");
+                    BrushEdit::World(e.value("space", Json()));
+                }
+                catch (const Bridge::Error& error) { throw Bridge::Error(error.code, std::string(error.what()) + " (move_vertices of " + path + ")", error.reason, error.details); }
+                Json args{{"brush", identity}, {"edits", vertices}, {"space", e.value("space", Json("world"))}};
+                if (Has(e, "before")) args["before"] = e.at("before");
+                vertexMoves.push_back(std::move(args));
+            }
             else if (action == "copy")
             {
                 Json list = Json::array();
@@ -100,7 +117,7 @@ namespace
                 if (list.empty()) throw std::runtime_error("copy needs offsets: [[dx, dy, dz], ...], one per copy of " + path + ".");
                 copies.push_back({{"members", Json::array({identity})}, {"copies", list}});
             }
-            else throw std::runtime_error("action is set, move, turn, copy, drop, delete, copy_properties or rename_tag (got \"" + action + "\").");
+            else throw std::runtime_error("action is set, move, turn, copy, drop, delete, copy_properties, rename_tag or move_vertices (got \"" + action + "\").");
             if (action != "copy") changed.push_back(path);
         }
         for (const auto& key : updateOrder)
@@ -126,6 +143,7 @@ namespace
             if (!deletes.empty()) document["allowDeletes"] = true;
             add("authoring.apply", {{"document", document}});
         }
+        for (const auto& vertices : vertexMoves) add("brush.setvertices", vertices);
         if (!moves.empty()) add("placement.move", {{"moves", moves}, {"label", label}});
         if (!turns.empty()) add("placement.turn", {{"changes", turns}, {"label", label}});
         for (const auto& paste : pastes)
@@ -168,6 +186,13 @@ namespace
             const auto rows = PreviewRows(result);
             o.summary = "Dry run: " + Count(plan["steps"].size(), "step") + ", " + Count(rows.size(), "preview row") + "; nothing changed.";
             o.extra = {{"preview", rows}, {"plan", plan}};
+            // A step that would fail as the map is now (a vertex move that
+            // would bend or open its brush) says why.
+            if (result.is_object() && result.contains("errors"))
+            {
+                o.extra["errors"] = result.at("errors");
+                o.summary += " " + Count(result.at("errors").size(), "step") + " would fail: see errors.";
+            }
             o.warnings = warnings;
             return Done(c, o, false);
         }
@@ -178,9 +203,13 @@ namespace
         o.summary = "Edited " + Count(changed.size(), "actor") + (o.created.empty() ? "" : ", created " + Count(o.created.size(), "copy", "copies")) + " in one Undo step.";
         if (!deletes.empty()) o.summary += " Deleted " + Count(deletes.size(), "actor") + ".";
         o.changed = changed;
+        if (!vertexMoves.empty())
+            warnings.push_back("Brush vertices moved: the BSP keeps the old shape until map_build what:\"geometry\", and its surface indices change with that rebuild "
+                               "(read them again before texturing surfaces by index).");
         o.warnings = warnings;
         o.extra = {{"steps", steps}};
-        if (!moves.empty() || !deletes.empty()) o.next.push_back(Next("map_build", "Moved or deleted brushes need a geometry rebuild.", {{"what", "geometry"}}));
+        if (!moves.empty() || !deletes.empty() || !vertexMoves.empty())
+            o.next.push_back(Next("map_build", "Moved, reshaped or deleted brushes need a geometry rebuild.", {{"what", "geometry"}}));
         o.next.push_back(Next("map_validate", "Check the map against the wiki rules."));
         return Done(c, o, true);
     }
@@ -289,9 +318,10 @@ void RegisterEscapeTools(Registry& registry)
             "- delete (needs allowDeletes: true; references to it are left dangling, see map_query wiring).\n"
             "- copy_properties {from, only?:[names]}: paste another actor's editable properties.\n"
             "- rename_tag {tag}: renames the Tag (letters, digits, underscore; unique) and every Event or event group that named it.\n"
+            "- move_vertices {vertices: [{from, to}], space, before}: a brush's vertices (scct://docs/tool-reference).\n"
             "Follow the wiki's values (scct://wiki/*); for new gameplay prefer the intent tools or level_build, which apply the wiki defaults.";
         // The description says what each action's fields mean.
-        Json edit = S::Object({{"action", {{"type", "string"}, {"enum", {"set", "move", "turn", "copy", "drop", "delete", "copy_properties", "rename_tag"}}}},
+        Json edit = S::Object({{"action", {{"type", "string"}, {"enum", {"set", "move", "turn", "copy", "drop", "delete", "copy_properties", "rename_tag", "move_vertices"}}}},
                                {"actor", S::Actor({})},
                                {"properties", {{"type", "object"}}},
                                {"delta", S::Vector3({})},
@@ -303,7 +333,10 @@ void RegisterEscapeTools(Registry& registry)
                                {"only", {{"type", "array"}, {"items", {{"type", "string"}}}}},
                                {"surface", {{"type", "integer"}, {"minimum", 0}, {"maximum", 64}}},
                                {"align", {{"type", "boolean"}}},
-                               {"tag", {{"type", "string"}}}},
+                               {"tag", {{"type", "string"}}},
+                               {"vertices", {{"type", "array"}}},
+                               {"space", {{"enum", {"world", "local"}}}},
+                               {"before", {{"type", "string"}}}},
                               {"action", "actor"});
         t.inputSchema = S::Mutating(S::Input({{"edits", S::Array(edit, "The edits, applied together.", 1000)},
                                               {"allowDeletes", S::Boolean("Required for any delete. Default false.")}},
