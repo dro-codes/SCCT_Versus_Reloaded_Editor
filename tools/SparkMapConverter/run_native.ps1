@@ -1,7 +1,10 @@
 # Runs a prepared Spark conversion through the editor: builds the .usx, places
-# the meshes in a new map, reopens it and verifies. It reuses the R6V
-# converter's native worker (ImportDriver.exe, ImportWorker.dll) unchanged, so
-# build that first (tools/R6VMapConverter/build.ps1) and pass its Native/bin.
+# the skeletal meshes and animations of animated props into a .ukx, places
+# everything in a new map, reopens it and verifies. It reuses the R6V
+# converter's native worker (ImportDriver.exe, ImportWorker.dll), so build
+# that first (tools/R6VMapConverter/build.ps1) and pass its Native/bin.
+# Animated props need a worker built from this version or later: an older
+# one imports nothing for them and the run stops at anim-job.json.
 #
 # NOT YET RUN AGAINST AN EDITOR: this script mirrors ConversionRunner.cs
 # (tools/R6VMapConverter/App) step for step but was written without one.
@@ -65,6 +68,16 @@ function Invoke-NativeJob([string]$Job) {
 }
 
 Invoke-NativeJob 'build-job.json'
+$animated = Test-Path -LiteralPath (Join-Path $work 'anim-job.json')
+if ($animated) {
+    # A mesh's default animation is linked through an offset the worker learns from a stock mesh that
+    # has one, so it is told which stock packages it may open to find such a mesh.
+    $job = Get-Content -LiteralPath (Join-Path $work 'anim-job.json') -Raw | ConvertFrom-Json
+    $stock = @(Get-ChildItem -LiteralPath (Join-Path $worker 'Packages/Animations') -Filter '*.ukx' -File | Sort-Object Length | ForEach-Object { $_.FullName })
+    $job | Add-Member -NotePropertyName probePackages -NotePropertyValue $stock -Force
+    Set-Content -LiteralPath (Join-Path $work 'anim-job.json') -Value ($job | ConvertTo-Json -Depth 8) -Encoding ascii
+    Invoke-NativeJob 'anim-job.json'
+}
 Invoke-NativeJob 'map-job.json'
 Invoke-NativeJob 'reload-job.json'
 & $Python -u (Join-Path $PSScriptRoot 'Backend/verify.py') $Config
@@ -74,4 +87,10 @@ $deliver = Join-Path $work 'SCCT Packages'
 $null = New-Item -ItemType Directory -Force -Path (Join-Path $deliver 'StaticMeshes'),(Join-Path $deliver 'MapsEd')
 Copy-Item -LiteralPath (Join-Path $work "assets/$package.usx") -Destination (Join-Path $deliver 'StaticMeshes')
 Copy-Item -LiteralPath (Join-Path $work "$package.sdc") -Destination (Join-Path $deliver 'MapsEd')
+if ($animated) {
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $deliver 'Animations')
+    Copy-Item -Path (Join-Path $work 'assets/*.ukx') -Destination (Join-Path $deliver 'Animations')
+    $check = Get-Content -LiteralPath (Join-Path $work 'validation.json') -Raw | ConvertFrom-Json
+    if ($check.skeletalMeshesNotLinked) { Write-Warning $check.action; Write-Warning ($check.skeletalMeshesNotLinked -join ', ') }
+}
 Write-Output "Done. Copy the contents of '$deliver' into your editing folder's Packages directory and open MapsEd/$package.sdc."

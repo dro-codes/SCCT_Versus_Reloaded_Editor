@@ -70,15 +70,7 @@ def smoothing_groups(level):
         roots = {find(i) for i in faces}
         for r in roots:
             neighbours[r] |= roots - {r}
-    colour = {}
-    crowded = 0
-    for root in sorted({find(i) for i in range(len(level.faces))}):
-        used = {colour[n] for n in neighbours[root] if n in colour}
-        free = next((c for c in range(32) if c not in used), None)
-        if free is None:
-            free, crowded = root % 32, crowded + 1
-        colour[root] = free
-    return [1 << colour[find(i)] for i in range(len(level.faces))], crowded
+    return _colour(parent, neighbours, len(level.faces))
 
 
 def collect(level, options):
@@ -118,6 +110,112 @@ def collect(level, options):
     return rows, dict(report)
 
 
+def _colour(parent, neighbours, count):
+    """A smoothing bit per item: one per joined set, different from the sets it touches."""
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    colour, crowded = {}, 0
+    for root in sorted({find(i) for i in range(count)}):
+        used = {colour[n] for n in neighbours.get(root, ()) if n in colour}
+        free = next((c for c in range(32) if c not in used), None)
+        if free is None:
+            free, crowded = root % 32, crowded + 1
+        colour[root] = free
+    return [1 << colour[find(i)] for i in range(count)], crowded
+
+
+def model_smoothing(model):
+    """A smoothing bit per triangle of a model. A model splits a vertex where
+    its normals differ, so triangles that share a position and a normal are
+    smooth with each other, and triangles that share only the position are
+    not (a texture seam shares both, and stays smooth)."""
+    parent = list(range(len(model.triangles)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    smooth, place = defaultdict(list), defaultdict(set)
+    for index, triangle in enumerate(model.triangles):
+        for vertex in triangle:
+            position = tuple(round(c, 4) for c in model.positions[vertex])
+            smooth[position + tuple(round(c, 2) for c in model.normals[vertex])].append(index)
+            place[position].add(index)
+    for members in smooth.values():
+        for other in members[1:]:
+            parent[find(other)] = find(members[0])
+    neighbours = defaultdict(set)
+    for members in place.values():
+        roots = {find(i) for i in members}
+        for r in roots:
+            neighbours[r] |= roots - {r}
+    return _colour(parent, neighbours, len(model.triangles))
+
+
+def model_rows(model, options, material_index, signs=(1, 1, 1), positions=None):
+    """A model's triangles as rows for build_mesh, in Unreal axes about the
+    model's origin. material_index maps a model material number to the
+    converter's; signs mirrors the model along its Spark axes, for props
+    placed with a negative scale; positions replaces the model's vertex
+    positions, for a posed model."""
+    positions = model.positions if positions is None else positions
+    smoothing, _ = model_smoothing(model)
+    flip = (bool(options.get('mirror')) != bool(options.get('flipWinding'))) != (sum(s < 0 for s in signs) % 2 == 1)
+    by_triangle = {}
+    for face_set in model.face_sets:
+        for index in range(face_set.first, face_set.first + face_set.count):
+            by_triangle[index] = face_set.material
+    rows, dropped = [], 0
+    for index, (a, b, c) in enumerate(model.triangles):
+        if index not in by_triangle:
+            dropped += 1
+            continue
+        if flip:
+            b, c = c, b
+        corners = []
+        for vertex in (a, b, c):
+            p = positions[vertex]
+            u, v = model.uvs[vertex]
+            corners.append((to_unreal((p[0] * signs[0], p[1] * signs[1], p[2] * signs[2]), options), (u, 1.0 - v)))
+        e1 = [corners[1][0][k] - corners[0][0][k] for k in range(3)]
+        e2 = [corners[2][0][k] - corners[0][0][k] for k in range(3)]
+        n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+        if n[0] * n[0] + n[1] * n[1] + n[2] * n[2] < 1e-8:
+            dropped += 1
+            continue
+        rows.append(('prop', material_index[by_triangle[index]], smoothing[index], corners))
+    return rows, dropped
+
+
+def solid_rows(model, options, material, signs=(1, 1, 1), worlds=None):
+    """A model's collision solids as rows, in Unreal axes about the model's
+    origin. A solid rides a bone: worlds are the bones' model-space
+    transforms (spark_pose.world), needed when any solid names one."""
+    import spark_pose
+    flip = (bool(options.get('mirror')) != bool(options.get('flipWinding'))) != (sum(s < 0 for s in signs) % 2 == 1)
+    rows = []
+    for solid in model.solids:
+        c = solid.coords
+        place = (c[0], c[3], c[6], c[9], c[1], c[4], c[7], c[10], c[2], c[5], c[8], c[11])   # axes are the columns
+        if solid.bone >= 0 and worlds and solid.bone < len(worlds):
+            place = spark_pose.compose(worlds[solid.bone], place)
+        points = [spark_pose.apply(place, v) for v in solid.vertices]
+        for a, b, c2 in solid.triangles:
+            if flip:
+                b, c2 = c2, b
+            corners = [(to_unreal((points[i][0] * signs[0], points[i][1] * signs[1], points[i][2] * signs[2]), options), (0.0, 0.0)) for i in (a, b, c2)]
+            e1 = [corners[1][0][k] - corners[0][0][k] for k in range(3)]
+            e2 = [corners[2][0][k] - corners[0][0][k] for k in range(3)]
+            n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+            if n[0] * n[0] + n[1] * n[1] + n[2] * n[2] >= 1e-8:
+                rows.append(('collision', material, 1, corners))
+    return rows
+
+
 def chunks(rows, options):
     """Split triangles into lists a mesh can hold: halved along the longest
     axis until each has at most maxTriangles and spans at most meshSpan units,
@@ -150,8 +248,9 @@ def chunks(rows, options):
     return out
 
 
-def build_mesh(part, offset):
-    """One chunk as vertex, UV and face tables around a pivot.
+def build_mesh(part, offset, pivot=None):
+    """One chunk as vertex, UV and face tables around a pivot (the middle of
+    the chunk, or the given point: a prop keeps its model origin).
 
     Returns a dict with pivot (Unreal units, offset applied), vertices in ASE
     axes relative to the pivot, tverts, faces (vertex triple, tvert triple,
@@ -159,7 +258,8 @@ def build_mesh(part, offset):
     positions = [corner[0] for row in part for corner in row[3]]
     lo = [min(p[k] for p in positions) for k in range(3)]
     hi = [max(p[k] for p in positions) for k in range(3)]
-    pivot = [round((lo[k] + hi[k]) / 2 / 16) * 16 for k in range(3)]
+    if pivot is None:
+        pivot = [round((lo[k] + hi[k]) / 2 / 16) * 16 for k in range(3)]
     vertices, vertex_index = [], {}
     tverts, tvert_index = [], {}
     slots, faces = [], []
