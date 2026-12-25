@@ -17,6 +17,10 @@ forward and positive pitch looking down (NS2's own Lua takes yaw as
 atan2(x, z) and pitch as -asin(y) of the forward vector). The component
 order comes from the community format notes, and no pitched or rolled prop
 has been seen in the editor yet; those are worth a look.
+
+A prop_dynamic that names an animation becomes an SBase.SAnimatedMesh on a
+skeletal mesh, playing that sequence from the start of the level; its
+collision, when the model has solids, is a hidden static mesh beside it.
 """
 import colorsys
 import math
@@ -121,45 +125,67 @@ def props(level, options, offset, prop_map, convert=None):
     """(T3D actor rows for placed props, manifest rows for every prop).
 
     prop_map names an SCCT mesh for a model path and wins. Otherwise
-    convert(model path, signs) returns the converted mesh's path for that
-    model mirrored by signs (the signs of the prop's scale, in Spark axes), or
-    a string saying why there is none."""
-    actors, manifest = [], []
+    convert(model path, signs, animation) returns what stands for that model
+    mirrored by signs (the signs of the prop's scale, in Spark axes) and
+    playing that animation: {'mesh'} for a static mesh, {'mesh',
+    'skeletal': True, 'sequence', 'looping'} for an animated one, with
+    'collision' (a hidden static mesh to collide with) and 'notes' as extras,
+    or {'reason'} when there is nothing to place."""
+    actors, manifest, placed = [], [], 0
     for entity in level.entities:
         if entity.class_name not in PROP_CLASSES:
             continue
         model = entity.text('model').replace('\\', '/')
         scale = entity.vector('scale', (1.0, 1.0, 1.0))
         angles = _angles(entity)
+        animation = entity.text('animation') if entity.class_name == 'prop_dynamic' else ''
+        collidable = entity.get('collidable') is None or bool(entity.number('collidable', 1.0))
         row = {'class': entity.class_name, 'model': model, 'at': place(entity, options, offset), 'sparkAngles': angles, 'scale': scale}
+        if animation:
+            row['animation'] = animation
+        if not collidable:
+            row['collidable'] = False
         target = prop_map.get(model) or prop_map.get(model.lower())
-        mesh, factor = None, 1.0
+        found, factor = None, 1.0
         if target:
-            mesh = target if isinstance(target, str) else target['mesh']
+            found = {'mesh': target if isinstance(target, str) else target['mesh']}
             factor = 1.0 if isinstance(target, str) else float(target.get('scale', 1.0))
             row['via'] = 'propMap'
         elif not model:
             row['reason'] = 'The prop names no model.'
         elif convert is not None:
-            found = convert(model, tuple(-1 if s < 0 else 1 for s in scale))
+            found = convert(model, tuple(-1 if s < 0 else 1 for s in scale), animation)
             if found.get('mesh'):
-                mesh = found['mesh']
-                row['via'] = 'converted'
+                row['via'] = 'skeletal' if found.get('skeletal') else 'converted'
             else:
-                row['reason'] = found['reason']
-        if mesh:
+                row['reason'], found = found['reason'], None
+        if found:
             pitch, yaw, roll = prop_rotator(angles, options.get('mirror', False))
-            name = f'SparkProp_{len(actors):04d}'
+            name = f'SparkProp_{placed:04d}'
+            placed += 1
             properties = {'Location': dict(zip('XYZ', (str(v) for v in row['at']))),
                           'Rotation': {'Pitch': str(pitch), 'Yaw': str(yaw), 'Roll': str(roll)}, 'DrawScale': '1',
-                          'DrawScale3D': {'X': str(abs(scale[0]) * factor), 'Y': str(abs(scale[2]) * factor), 'Z': str(abs(scale[1]) * factor)},
-                          'StaticMesh': "StaticMesh'" + mesh + "'", 'DrawType': 'DT_StaticMesh', 'bHidden': 'False'}
-            actors.append({'id': name, 'class': 'Engine.StaticMeshActor', 'properties': properties})
-            row.update(actor='MyLevel.' + name, native_mesh=mesh, native_properties=properties)
+                          'DrawScale3D': {'X': str(abs(scale[0]) * factor), 'Y': str(abs(scale[2]) * factor), 'Z': str(abs(scale[1]) * factor)}}
+            notes = list(found.get('notes', ()))
+            if found.get('skeletal'):
+                own = dict(properties, Mesh="SkeletalMesh'" + found['mesh'] + "'", DrawType='DT_Mesh', bHidden='False',
+                           Animations=[found['sequence']], LoopStatus_0forInfinite=['0' if found['looping'] else '1'], bAutoStart='True')
+                actors.append({'id': name, 'class': 'SBase.SAnimatedMesh', 'properties': own})
+                row.update(sequence=found['sequence'], looping=found['looping'])
+            else:
+                own = dict(properties, StaticMesh="StaticMesh'" + found['mesh'] + "'", DrawType='DT_StaticMesh', bHidden='False')
+                if not collidable:
+                    own.update(bCollideActors='False', bBlockActors='False', bBlockPlayers='False')
+                actors.append({'id': name, 'class': 'Engine.StaticMeshActor', 'properties': own})
+            row.update(actor='MyLevel.' + name, native_mesh=found['mesh'], native_properties=own)
+            if found.get('collision') and collidable:
+                solid = dict(properties, StaticMesh="StaticMesh'" + found['collision'] + "'", DrawType='DT_StaticMesh', bHidden='True')
+                actors.append({'id': name + '_Collision', 'class': 'Engine.StaticMeshActor', 'properties': solid})
+                row['collision'] = {'actor': 'MyLevel.' + name + '_Collision', 'native_mesh': found['collision'], 'native_properties': solid}
             if row['via'] == 'propMap' and any(s < 0 for s in scale):
-                row['note'] = 'The prop is mirrored (negative scale); a mapped stock mesh is placed unmirrored.'
-            if entity.class_name == 'prop_dynamic' and row['via'] == 'converted':
-                row['note'] = 'Dynamic prop: placed as static scenery in its bind pose; no animation.'
+                notes.append('The prop is mirrored (negative scale); a mapped stock mesh is placed unmirrored.')
+            if notes:
+                row['notes'] = notes
         manifest.append(row)
     return actors, manifest
 

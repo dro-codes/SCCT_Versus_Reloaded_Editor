@@ -137,6 +137,24 @@ unsigned char* CreateMaterial(const nlohmann::json& desc) {
  for(auto& [key,v]:properties.items())SetReflected(result,key,v.get<std::string>());
  return result;
 }
+bool IsClass(unsigned char* obj,const char* name) {
+ auto type=obj?*reinterpret_cast<unsigned char**>(obj+0x24):nullptr;
+ return type && _stricmp(ObjectName(type),name)==0;
+}
+unsigned char* ReadPointer(unsigned char* at) {
+ __try{return *reinterpret_cast<unsigned char**>(at);}__except(EXCEPTION_EXECUTE_HANDLER){return nullptr;}
+}
+// USkeletalMesh::DefaultAnim is not a reflected property and no command sets it. Its offset is learned
+// the way the Animation Browser learns it: the one pointer field of a loaded SkeletalMesh that holds a
+// live MeshAnimation. Zero when no loaded mesh has one. Meshes in skip are the ones about to be linked.
+int DefaultAnimationOffset(const std::set<unsigned char*>& skip) {
+ auto data=*reinterpret_cast<unsigned char***>(0x11697B70);int n=*reinterpret_cast<int*>(0x11697B74);
+ std::set<unsigned char*> animations;
+ for(int i=0;i<n;++i)if(data[i] && IsClass(data[i],"MeshAnimation"))animations.insert(data[i]);
+ for(int i=0;i<n;++i)if(data[i] && !skip.count(data[i]) && IsClass(data[i],"SkeletalMesh"))
+  for(int offset=0x40;offset<=0x400;offset+=4){auto held=ReadPointer(data[i]+offset);if(held && animations.count(held))return offset;}
+ return 0;
+}
 void RunTest() {
  if(report)fclose(report);
  report=_fsopen((directory/"native_recovery_report.txt").string().c_str(),"w",_SH_DENYNO);
@@ -165,6 +183,22 @@ void RunTest() {
  if(job.contains("materials"))for(auto& desc:job["materials"])CreateMaterial(desc);
  if(job.contains("edits"))for(auto& desc:job["edits"]){auto obj=FindByPath(desc.at("object"));if(!obj)throw std::runtime_error("Edit object absent");for(auto& [key,v]:desc.at("properties").items())SetReflected(obj,key,v.get<std::string>());}
  if(job.contains("meshCommands"))for(auto& cmd:job["meshCommands"])if(!Exec(cmd.get<std::string>()))throw std::runtime_error("Mesh command failed");
+ // Skeletal imports: the command's result says nothing, so "expected" is what proves them.
+ if(job.contains("animCommands"))for(auto& cmd:job["animCommands"])Exec(cmd.get<std::string>());
+ // Each mesh's default animation set. Never fatal: without a loaded mesh to learn the offset from, the
+ // links are reported as not made and are set by hand in the Animation Browser.
+ if(job.contains("defaultAnimations")){
+  std::vector<std::pair<unsigned char*,unsigned char*>> pairs;std::set<unsigned char*> fresh;
+  for(auto& desc:job["defaultAnimations"]){auto mesh=FindByPath(desc.at("mesh").get<std::string>());auto animation=FindByPath(desc.at("animation").get<std::string>());
+   if(!IsClass(mesh,"SkeletalMesh") || !IsClass(animation,"MeshAnimation"))throw std::runtime_error("Skeletal import absent: "+desc.at("mesh").get<std::string>());
+   pairs.push_back({mesh,animation});fresh.insert(mesh);}
+  int offset=DefaultAnimationOffset(fresh);
+  if(!offset && job.contains("probePackages"))for(auto& file:job["probePackages"]){Exec("OBJ LOAD FILE=\""+file.get<std::string>()+"\"");offset=DefaultAnimationOffset(fresh);if(offset)break;}
+  J links=J::object();
+  for(auto& pair:pairs){if(offset)*reinterpret_cast<unsigned char**>(pair.first+offset)=pair.second;links[ObjectPath(pair.first)]=offset?J(ObjectPath(pair.second)):J(nullptr);}
+  std::ofstream(root/"native-animation-links.json")<<J{{"offset",offset},{"links",links}}.dump(2);
+  Record(offset?"default_animations_linked":"default_animations_not_linked",std::to_string(pairs.size()).c_str());
+ }
  if(job.contains("document")){auto before=call({{"op","authoring.export"}});auto doc=job["document"];doc["map"]=before["map"];call({{"op","authoring.apply"},{"document",doc}});}
  if(job.contains("focus")){auto chosen=FindByPath(job["focus"].get<std::string>());if(!chosen)throw std::runtime_error("Focus actor missing");auto editor=*reinterpret_cast<unsigned char**>(kEditor);auto level=*reinterpret_cast<unsigned char**>(editor+0x130);auto actors=*reinterpret_cast<unsigned char***>(level+0x2C);int count=*reinterpret_cast<int*>(level+0x30);using Select=void(__thiscall*)(void*,void*,void*,int,int);for(int i=0;i<count;++i)if(actors[i])reinterpret_cast<Select>(0x10eb9a20)(editor,level,actors[i],actors[i]==chosen,0);Exec("CAMERA ALIGN");}
  if(job.contains("after"))for(auto& cmd:job["after"]){if(!Exec(cmd.get<std::string>()))throw std::runtime_error("Command failed: "+cmd.get<std::string>());}

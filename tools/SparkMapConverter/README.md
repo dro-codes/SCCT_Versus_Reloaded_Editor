@@ -1,6 +1,6 @@
 # Spark Map Converter
 
-Ports a Natural Selection 2 map (a Spark editor `.level` file) into an SCCT editor map: the level's geometry as textured static meshes, its lights as `Engine.Light` actors, its props (Spark `.model` files) as static meshes placed where the level has them, and its gameplay entities as notes to work from. It is a Python backend that prepares the same native import jobs as the [R6V Map Converter](../R6VMapConverter/README.md) and reuses that converter's native worker to run them.
+Ports a Natural Selection 2 map (a Spark editor `.level` file) into an SCCT editor map: the level's geometry as textured static meshes, its lights as `Engine.Light` actors, its props (Spark `.model` files) as static meshes placed where the level has them, its animated props (a `prop_dynamic` that names an animation) as skeletal meshes that play that animation, and its gameplay entities as notes to work from. It is a Python backend that prepares the same native import jobs as the [R6V Map Converter](../R6VMapConverter/README.md) and reuses that converter's native worker to run them.
 
 ## Why static meshes
 
@@ -14,7 +14,7 @@ Spark geometry is a soup of textured faces (vertices, edges, faces with holes), 
    python Backend/pipeline.py inspect ns2_mymap.level --ns2-root "C:\...\Natural Selection 2\ns2"
    ```
 
-   This prints the format version, triangle counts per material (and whether each `.material` file was found), entity counts, each prop model (found or not, its triangles and materials), group names, the size in Unreal units and any warnings.
+   This prints the format version, triangle counts per material (and whether each `.material` file was found), entity counts, each prop model (found or not, its triangles, materials, bones, animation sequences and collision solids), group names, the size in Unreal units and any warnings.
 
 2. Write a config:
 
@@ -37,9 +37,13 @@ Spark geometry is a soup of textured faces (vertices, edges, faces with holes), 
 
    or only prepare the files, on any system: `python Backend/pipeline.py convert mymap.json`.
 
-4. Copy the contents of `<work>/SCCT Packages` into your editing folder's `Packages` directory and open `MapsEd/<package>.sdc`.
+   A level with animated props needs the native worker built from this version (`tools/R6VMapConverter/build.ps1`): the worker gained the skeletal import step and the link from each mesh to its animations.
+
+4. Copy the contents of `<work>/SCCT Packages` into your editing folder's `Packages` directory (`StaticMeshes`, `MapsEd` and, with animated props, `Animations`) and open `MapsEd/<package>.sdc`.
 
 Without the native worker, the prepared files import by hand or through the MCP server: textures and `assets/ase/*.ase` with `assets_import` (or the Texture and Static Mesh Browsers), then `Placements.t3d` and `Lights.t3d` with **File > Import**. The Shaders (`SPMnnnn`, one per material, listed in `material-conversion.json`) must exist before the meshes are imported, because the importer finds each material by the bitmap name in the ASE file.
+
+Animated props by hand, after the static mesh package is built and loaded: in the Animation Browser import each `assets/skeletal/A####_<name>.psk` as mesh `A####_<name>` and its `.psa` as animation set `A####_<name>_Anims`, both into the animation package named in `summary.json` (`animPackage`), with no rotation. Then, for each mesh, select it and its animation set and use **Mesh tab > DefaultAnimation > Use Current**, and save the package as `Packages/Animations/<animPackage>.ukx` before importing `Placements.t3d`. `skeletal-inventory.json` lists the pairs. The same link step is the fallback when `validation.json` lists meshes under `skeletalMeshesNotLinked`.
 
 ## Options
 
@@ -54,6 +58,9 @@ Without the native worker, the prepared files import by hand or through the MCP 
 | `flipWinding` | false | Reverses every triangle. Use it if the meshes come out inside-out. |
 | `skipMaterials` | [] | Substrings of material paths whose faces are left out (editor-only or tool materials). |
 | `props` | true | Convert the `.model` files the level places and place them. `false` only lists them. |
+| `animatedProps` | true | A `prop_dynamic` that names an animation becomes a skeletal mesh playing it. `false`: a static mesh held in that animation's first frame. |
+| `animPackage` | `<package>_ANM` | Name of the animation package (`.ukx`); a trailing `_STM` of the mesh package is dropped first. |
+| `flipSkeletalWinding` | false | Reverses the skeletal meshes' triangles only. Use it if animated props come out inside-out while static ones are right. |
 | `propMap` | none | A JSON file `{"models/props/x.model": "Package.Group.Mesh"}` (or `{"mesh": ..., "scale": ...}`) naming an SCCT mesh to place for a prop model instead of converting it. |
 
 ## Output
@@ -61,11 +68,13 @@ Without the native worker, the prepared files import by hand or through the MCP 
 | File | Purpose |
 | --- | --- |
 | `assets/ase/*.ase`, `assets/prepared/*` | The meshes and textures to import. |
-| `build-job.json`, `map-job.json`, `reload-job.json` | Native jobs: build the `.usx`; make the map; reopen it and inspect. |
-| `Placements.t3d`, `Lights.t3d` | The mesh actors (level, collision and props), and the lights. |
+| `assets/skeletal/*.psk`, `*.psa` | One skeletal mesh and one animation set per animated model (and per mirrored form). |
+| `build-job.json`, `anim-job.json`, `map-job.json`, `reload-job.json` | Native jobs: build the `.usx`; build the `.ukx` (only with animated props); make the map; reopen it and inspect. |
+| `skeletal-inventory.json` | Each skeletal mesh: its animation set, bones, sequences (frames, rate, looping) and notes. |
+| `Placements.t3d`, `Lights.t3d` | The mesh actors (level, collision, props and animated props), and the lights. |
 | `placement-inventory.json` | Every placement with its native properties (also read by `import_to_spec` as `r6v`). |
 | `material-conversion.json`, `material-exceptions.json` | Each Spark material's Shader, and those without a source texture (mauve checker). |
-| `props-manifest.json` | Every `prop_static` and `prop_dynamic`: model, position, Spark angles, scale, and either the actor and mesh it got (`via`: `converted` or `propMap`) or the reason it was not placed. |
+| `props-manifest.json` | Every `prop_static` and `prop_dynamic`: model, position, Spark angles, scale, and either the actor and mesh it got (`via`: `converted`, `skeletal` or `propMap`, with the sequence played and any notes) or the reason it was not placed. |
 | `lights.json` | Each light's source values and what was written, with ambient lights as notes. |
 | `gameplay-hints.json` | Every other entity (tech points, resource points, spawns, locations, doors) in Unreal coordinates. |
 | `preview.obj`, `preview.mtl` | The whole converted level with its UVs and its props in place, to check in Blender before an editor run. |
@@ -80,13 +89,18 @@ Without the native worker, the prepared files import by hand or through the MCP 
 - **Groups.** Faces in a geometry group named `CollisionGeometry` become hidden meshes (group `Collision`, `bHidden=True`); `OcclusionGeometry` and pathing groups are left out and counted.
 - **Materials.** Each `.material` file's `albedoMap` becomes the Shader's Diffuse; `opacityMap` (or the albedo's alpha, for shaders whose name says alpha, decal, glass and so on) its Opacity; `emissiveMap` its SelfIllumination. Normal and specular maps are noted and unused.
 - **Props.** Each distinct `.model` becomes one static mesh (`P####_<name>`, group `Props`) about the model's own origin, with the model's UVs and its materials converted like the level's (a material shared with the level is imported once). Every `prop_static` and `prop_dynamic` is a `StaticMeshActor` with the prop's position, rotation and scale. Unreal has no negative draw scale to rely on, so a prop with a negative scale gets its own mirrored mesh (`..._mnpp`: x negative, y and z positive) and a positive `DrawScale3D`. Smoothing follows the model's normals: triangles that share a vertex position and normal are smooth with each other.
+- **Animated props.** A `prop_dynamic` whose `animation` names a sequence of its model becomes an `SBase.SAnimatedMesh` on a skeletal mesh (`A####_<name>` in the animation package), set to play that sequence from the start of the level: looping when the Spark animation is marked looping, once otherwise. The mesh carries the model's skeleton under one added root bone (`SparkRoot`), its vertex weights and its materials (the same Shaders the static meshes use); the animation set holds only the sequences the level plays, sampled frame for frame at the animation's own rate. A sequence that is a blend or a layer in NS2 plays its first animation that stands on its own. A model that names another as its animation model borrows that model's animations, bones matched by name. A prop that names no animation, an unknown one or a single-pose one is a static mesh in that pose. When the model has collision solids, an animated prop gets a hidden static mesh of them beside it (`PC####_<name>`, group `Collision`), since a skeletal mesh has no per-triangle collision.
+- **Collision flags.** A prop with `collidable` off is placed with its actor collision off, and gets no collision mesh.
 - **Lights.** `light_point` and `light_spot` become `Engine.Light` with `LightRadius` = range / 25, `EchelonRange`, hue and saturation from the colour, and `LE_Spotlight` with a rotation for spots. `light_ambient` has no actor and is a note.
 
 ## Limits
 
 - No BSP, zones, portals, lightmaps or sky from the source: the map is static meshes in an empty subtractive room, in one zone. Run **Build > Render Budget** before planning zones.
-- Props are static scenery in their bind pose. Bones, animations, attach points and the model's physics shapes are not read, so an animated `prop_dynamic` (a door, a fan) stands still and a prop collides, if at all, by its render triangles. A model that is missing or does not read is listed in `props-manifest.json` and `summary.json` with the reason, and left out.
-- A prop mesh is not split: one model is one mesh however many triangles it has.
+- An animated prop plays one sequence, started with the level. NS2's blends, layers and relative (additive) animations, animation tags, attach points and anything a script drove (a door opening on approach) are not carried. A skeletal mesh has no bone scale: bones are placed where Spark has them and made rigid, so motion made by scaling a bone is lost, and the manifest says by how much when it exceeds 2%.
+- An animated prop's collision mesh stays in the bind pose; it does not follow the animation. Static props collide by their render triangles; their solids are not used.
+- A skeletal mesh's bounds come from its reference pose. An animation that carries the mesh far outside them may be culled early at the edge of view.
+- A model that is missing or does not read is listed in `props-manifest.json` and `summary.json` with the reason, and left out. One whose skeleton or animations do not read is still placed as a static mesh, with a note.
+- A prop mesh is not split: one model is one mesh however many triangles it has. A skeletal mesh holds at most 65,535 vertices; a larger model falls back to a static mesh.
 - NS2 gameplay does not translate. Spawns, objectives, CamNet, doors and ladders are laid out by hand from `gameplay-hints.json`.
 - Static mesh collision has to be checked in game, and `CollisionGeometry` meshes need their collision confirmed after import.
 - Reading DDS textures needs Pillow. Without it, or for a DDS variant Pillow cannot read, the material gets the checker and an exception line.
@@ -99,11 +113,14 @@ Without the native worker, the prepared files import by hand or through the MCP 
 - The fallback triangulation matches the area of the levels' own triangulation on 516 of 517 faces.
 - The `.model` reader follows the layout BeigeAlert's Blender exporter writes (format 7) and was checked against two real format 3 models (2010 NS2 alpha: 256 and 1,505 vertices, one of them skinned with 59 bones): every chunk framed exactly, the stored triangle order agrees with the stored normals on 97% and 99% of triangles, and both convert with their textures. Placed through the same rotators the actors get and drawn as the editor would hold them, they stand upright on the floor, turned, stretched and mirrored as asked, with faces outward.
 - Prop placement is checked numerically: for yawed, pitched, rolled, scaled, negatively scaled and mirrored props, a mesh point moved by the written `Rotation` and `DrawScale3D` lands where Spark's own transform puts it.
-- **Not yet checked: a current-format model.** Formats 4 to 6 are assumed to use one of the two vertex records seen (88 bytes, or 92 with a colour); any other size is refused. Pitched and rolled props rest on the community notes for the order of Spark's angle components.
-- **Not yet checked: a current-format level.** The newer record layouts (vertex and edge smoothing flags, ghost vertices and smoothed normals, layer data on entities, wide strings) follow the community format notes and are covered only by levels written in the tests. The reader refuses a chunk that fits no known layout instead of guessing, so run `inspect` on a real community map first and report any warning or error.
+- Current formats: the level reader was run on community levels of format 7 and 9 (one with 1,806 faces and 289 entities) with no warnings, and the model reader on nine community models of format 5 and 7, static and skinned, including one with 46 bones, compressed animation curves and scaled bones.
+- Skeletons and animations were checked on real models of format 3 and 7 (59 and 46 bones, 40 and 9 animations): both animation layouts are consumed exactly, vertex weights sum to one, and posed frames drawn from Spark's own maths hold together (wings, limbs and a turret's barrel move as wholes).
+- The skeletal files were checked by reading them back the way the engine holds them (Y mirrored on import, every bone but the root stored inverted, the conventions RE+'s own model tools were validated with in game) and skinning them: reference poses land on the static conversion to within rounding, animated frames on Spark's pose to within 0.05 units wherever no bone scale is in play, face winding agrees with the model's normals, for plain, mirrored and negatively scaled props. A sample room with looping, one-shot, mirrored and scaled animated props was drawn at three moments from the written files and actor transforms.
+- **Not yet checked: pitched and rolled props against the Spark editor.** They rest on the community notes for the order of Spark's angle components. Formats 4 and 6 of the model file are assumed to match their neighbours.
 - **Not yet run: the editor.** `run_native.ps1` and the job files mirror the R6V converter's, but no import, material lookup, light or collision result has been seen in SCCT for a Spark map. Treat the first map as the test of winding, mirroring, texture alignment and light levels.
-- 31 backend tests pass: `python -m unittest discover -s Tests -v` (set `SPARK_TEST_LEVELS` to a folder of `.level` files and `SPARK_TEST_MODELS` to a folder of `.model` files to include them).
+- **Not yet built or run: the native worker's new steps.** `animCommands` and `defaultAnimations` in `ImportWorker.cpp` were written without a Windows compiler or an editor. Unseen in SCCT: the skeletal import of these files, material lookup by name on a skeletal mesh, `SAnimatedMesh` playing on load, and the default animation link, which is found by the same probe the Animation Browser uses (it needs a stock mesh that already has one; the runner offers the stock `.ukx` files for that). If the link is not made the run still passes and `validation.json` lists the meshes to link by hand.
+- 38 backend tests pass: `python -m unittest discover -s Tests -v` (set `SPARK_TEST_LEVELS` to a folder of `.level` files and `SPARK_TEST_MODELS` to a folder of `.model` files to include them).
 
 ## Provenance
 
-The `.level` layout follows the "Map format documentation" thread on the Unknown Worlds forums (MurphyIdiot, 2013, with later corrections). The texture projection follows BeigeAlert's [Blender Spark Tools](https://github.com/BeigeAlert/Blender_Spark_Tools). The `.model` layout follows the writer in BeigeAlert's [Blender model exporter](https://github.com/BeigeAlert/blender_spark_model_export); no code from it is included. The tool contains no NS2 or SCCT assets; output is generated from the files the user selects.
+The `.level` layout follows the "Map format documentation" thread on the Unknown Worlds forums (MurphyIdiot, 2013, with later corrections). The texture projection follows BeigeAlert's [Blender Spark Tools](https://github.com/BeigeAlert/Blender_Spark_Tools). The `.model` layout follows the writer in BeigeAlert's [Blender model exporter](https://github.com/BeigeAlert/blender_spark_model_export); no code from it is included; the animation flags and the bone transform's parts follow the same exporter. The `.psk`/`.psa` writer follows the conventions of this repository's model tools (`tools/models/hazmat`). The tool contains no NS2 or SCCT assets; output is generated from the files the user selects.

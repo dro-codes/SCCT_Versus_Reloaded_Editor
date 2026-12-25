@@ -156,11 +156,13 @@ def model_smoothing(model):
     return _colour(parent, neighbours, len(model.triangles))
 
 
-def model_rows(model, options, material_index, signs=(1, 1, 1)):
+def model_rows(model, options, material_index, signs=(1, 1, 1), positions=None):
     """A model's triangles as rows for build_mesh, in Unreal axes about the
     model's origin. material_index maps a model material number to the
     converter's; signs mirrors the model along its Spark axes, for props
-    placed with a negative scale."""
+    placed with a negative scale; positions replaces the model's vertex
+    positions, for a posed model."""
+    positions = model.positions if positions is None else positions
     smoothing, _ = model_smoothing(model)
     flip = (bool(options.get('mirror')) != bool(options.get('flipWinding'))) != (sum(s < 0 for s in signs) % 2 == 1)
     by_triangle = {}
@@ -176,7 +178,7 @@ def model_rows(model, options, material_index, signs=(1, 1, 1)):
             b, c = c, b
         corners = []
         for vertex in (a, b, c):
-            p = model.positions[vertex]
+            p = positions[vertex]
             u, v = model.uvs[vertex]
             corners.append((to_unreal((p[0] * signs[0], p[1] * signs[1], p[2] * signs[2]), options), (u, 1.0 - v)))
         e1 = [corners[1][0][k] - corners[0][0][k] for k in range(3)]
@@ -187,6 +189,31 @@ def model_rows(model, options, material_index, signs=(1, 1, 1)):
             continue
         rows.append(('prop', material_index[by_triangle[index]], smoothing[index], corners))
     return rows, dropped
+
+
+def solid_rows(model, options, material, signs=(1, 1, 1), worlds=None):
+    """A model's collision solids as rows, in Unreal axes about the model's
+    origin. A solid rides a bone: worlds are the bones' model-space
+    transforms (spark_pose.world), needed when any solid names one."""
+    import spark_pose
+    flip = (bool(options.get('mirror')) != bool(options.get('flipWinding'))) != (sum(s < 0 for s in signs) % 2 == 1)
+    rows = []
+    for solid in model.solids:
+        c = solid.coords
+        place = (c[0], c[3], c[6], c[9], c[1], c[4], c[7], c[10], c[2], c[5], c[8], c[11])   # axes are the columns
+        if solid.bone >= 0 and worlds and solid.bone < len(worlds):
+            place = spark_pose.compose(worlds[solid.bone], place)
+        points = [spark_pose.apply(place, v) for v in solid.vertices]
+        for a, b, c2 in solid.triangles:
+            if flip:
+                b, c2 = c2, b
+            corners = [(to_unreal((points[i][0] * signs[0], points[i][1] * signs[1], points[i][2] * signs[2]), options), (0.0, 0.0)) for i in (a, b, c2)]
+            e1 = [corners[1][0][k] - corners[0][0][k] for k in range(3)]
+            e2 = [corners[2][0][k] - corners[0][0][k] for k in range(3)]
+            n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+            if n[0] * n[0] + n[1] * n[1] + n[2] * n[2] >= 1e-8:
+                rows.append(('collision', material, 1, corners))
+    return rows
 
 
 def chunks(rows, options):

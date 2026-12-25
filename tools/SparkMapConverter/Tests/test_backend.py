@@ -22,6 +22,8 @@ import spark_entities
 import spark_level
 import spark_materials
 import spark_model
+import spark_pose
+import spark_skeletal
 import spark_uv
 import triangulate
 import verify
@@ -104,19 +106,73 @@ def room(**kwargs):
     return level(ROOM, faces, ['materials/dev/floor.material', 'materials/dev/wall.material'], **kwargs)
 
 
-def model(vertices, triangles, materials=('models/props/crate.material',), sets=None, version=7, bones=1):
-    """vertices: (position, normal, uv). sets: (material, first triangle, count); one set of everything by default."""
-    def vertex(position, normal, uv):
+def parts(translation=(0, 0, 0), rotation=(0, 0, 0, 1), scale=(1, 1, 1)):
+    return (*translation, *rotation, *scale, 0, 0, 0, 1, 1)
+
+
+def about_z(angle):
+    return (0.0, 0.0, math.sin(angle / 2), math.cos(angle / 2))
+
+
+def model(vertices, triangles, materials=('models/props/crate.material',), sets=None, version=7, bones=(), animations=(), nodes=(), sequences=(), solids=()):
+    """vertices: (position, normal, uv[, ((weight, slot), ...)]). sets: (material, first triangle, count[, bone list]);
+    one set of everything by default. bones: (name, parent, parts). animations: (flags, frames, rate, {bone: [parts]}
+    [, {bone: five (times, values) curves}]). nodes: tuples as stored. sequences: (name, node, seconds).
+    solids: (name, bone, vertices, triangles)."""
+    def vertex(position, normal, uv, weights=()):
         body = struct.pack('<14f', *position, *normal, 1, 0, 0, 0, 0, 1, *uv)
-        return body + (struct.pack('<I', 0xFFFFFFFF) if version > 3 else b'') + struct.pack('<fIfIfIfI', 1, 0, 0, 0, 0, 0, 0, 0)
+        flat = [x for pair in (list(weights) + [(0.0, 0)] * 4)[:4] for x in pair]
+        return body + (struct.pack('<I', 0xFFFFFFFF) if version > 3 else b'') + struct.pack('<fIfIfIfI', *flat)
     sets = sets or [(0, 0, len(triangles))]
     data = b'MDL' + bytes([version])
     data += chunk(1, struct.pack('<I', len(vertices)) + b''.join(vertex(*v) for v in vertices))
     data += chunk(2, struct.pack('<I', len(triangles) * 3) + b''.join(struct.pack('<3I', *t) for t in triangles))
-    data += chunk(3, struct.pack('<I', len(sets)) + b''.join(struct.pack('<5I', m, first, count, 1, 0) for m, first, count in sets))
-    data += chunk(6, struct.pack('<I', bones) + b'\0' * 8)
+    data += chunk(3, struct.pack('<I', len(sets)) + b''.join(
+        struct.pack('<4I', m, first, count, len(rest[0]) if rest else 0) + struct.pack(f'<{len(rest[0]) if rest else 0}I', *(rest[0] if rest else ())) for m, first, count, *rest in sets))
+    data += chunk(6, struct.pack('<I', len(bones)) + b''.join(text(name) + struct.pack('<I', parent % 2 ** 32) + struct.pack('<15f', *p) for name, parent, p in bones))
     data += chunk(4, struct.pack('<I', len(materials)) + b''.join(text(m) for m in materials))
+    if animations:
+        body = struct.pack('<I', len(animations))
+        for flags, frames, rate, tracks, *curves in animations:
+            body += struct.pack('<2If', flags, frames, rate)
+            if version > 5:
+                body += struct.pack('<I', bool(curves))
+                if curves:
+                    body += struct.pack('<I', len(curves[0]))
+                    for bone in sorted(curves[0]):
+                        for times, values in curves[0][bone]:
+                            body += struct.pack('<I', len(times)) + struct.pack(f'<{len(times)}f', *times) + b''.join(struct.pack(f'<{len(v)}f', *v) for v in values)
+            body += struct.pack('<I', len(tracks)) + b''.join(struct.pack('<I', bone) + b''.join(struct.pack('<15f', *k) for k in keys) for bone, keys in tracks.items())
+            body += struct.pack('<I', 1) + struct.pack('<I', 0) + text('start')
+        data += chunk(7, body)
+        data += chunk(8, struct.pack('<I', len(nodes)) + b''.join(struct.pack('<' + ''.join('f' if isinstance(x, float) else 'I' for x in node), *node) for node in nodes))
+        data += chunk(9, struct.pack('<I', len(sequences)) + b''.join(text(name) + struct.pack('<If', node, seconds) for name, node, seconds in sequences))
+        data += chunk(10, struct.pack('<I', 1) + text('aim_angle'))
+    if solids:
+        data += chunk(5, struct.pack('<I', len(solids)) + b''.join(
+            text(name) + struct.pack('<I', bone % 2 ** 32) + struct.pack('<12f', 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0) + struct.pack('<f', 1.0)
+            + struct.pack('<I', len(points)) + b''.join(struct.pack('<3f', *v) for v in points)
+            + struct.pack('<I', len(faces)) + b''.join(struct.pack('<3I', *t) for t in faces) for name, bone, points, faces in solids))
     return data + chunk(17, struct.pack('<6f', 0, 0, 0, 1, 1, 1))
+
+
+# A flag on a post: the lower edge rides the base bone, the upper edge the tip bone one metre up, which
+# the "spin" animation turns about Z in quarter turns. The face set lists its bones tip first.
+BACK = (0, 0, 1)
+FLAG = [((0, 0, 0), BACK, (0, 1), ((1.0, 1),)), ((1, 0, 0), BACK, (1, 1), ((1.0, 1),)), ((0, 1, 0), BACK, (0, 0), ((1.0, 0),)), ((1, 1, 0), BACK, (1, 0), ((1.0, 0),))]
+FLAG_TRIANGLES = [(0, 1, 2), (1, 3, 2)]
+FLAG_BONES = [('base', -1, parts()), ('tip', 0, parts((0, 1, 0)))]
+SPIN = (2, 3, 30.0, {1: [parts((0, 1, 0), about_z(a)) for a in (0, math.pi / 2, math.pi)]})
+OFFSET = (1, 1, 30.0, {1: [parts()]})
+
+
+def flag(version=7, **extra):
+    """The flag with its spin, a relative animation, a blend of the two and a collision solid on the tip."""
+    fields = dict(sets=[(0, 0, 2, (1, 0))], bones=FLAG_BONES, animations=[OFFSET, SPIN],
+                  nodes=[(1, 0, 0), (1, 0, 1), (2, 0, 0, 0.0, 360.0, 2, 0, 1)], sequences=[('spin', 1, 0.1), ('aim', 2, 0.0), ('offset', 0, 0.0)],
+                  solids=[('lid', 1, [(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)])])
+    fields.update(extra)
+    return model(FLAG, FLAG_TRIANGLES, version=version, **fields)
 
 
 # A lopsided wedge on the ground, so that turning or mirroring it shows: a floor
@@ -273,8 +329,8 @@ class ModelTests(unittest.TestCase):
     def test_both_vertex_layouts(self):
         for version in (3, 7):
             with self.subTest(version=version):
-                parsed = spark_model.parse(model(WEDGE, WEDGE_TRIANGLES, ('a.material', 'b.material'), [(0, 0, 2), (1, 2, 2)], version=version, bones=4))
-                self.assertEqual((parsed.version, len(parsed.positions), parsed.triangles[3], parsed.materials, parsed.bones), (version, 8, (4, 7, 6), ['a.material', 'b.material'], 4))
+                parsed = spark_model.parse(model(WEDGE, WEDGE_TRIANGLES, ('a.material', 'b.material'), [(0, 0, 2), (1, 2, 2)], version=version))
+                self.assertEqual((parsed.version, len(parsed.positions), parsed.triangles[3], parsed.materials, parsed.skinned), (version, 8, (4, 7, 6), ['a.material', 'b.material'], False))
                 self.assertEqual((parsed.positions[6], parsed.normals[6], parsed.uvs[6]), ((1.0, 0.5, 2.0), (1.0, 0.0, 0.0), (1.0, 0.0)))
                 self.assertEqual([(f.material, f.first, f.count) for f in parsed.face_sets], [(0, 0, 2), (1, 2, 2)])
                 self.assertEqual(parsed.bounds, ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)))
@@ -313,6 +369,85 @@ class ModelTests(unittest.TestCase):
         self.assertEqual((groups[0], groups[2], crowded), (groups[1], groups[3], 0))
         self.assertNotEqual(groups[0], groups[2])
 
+    def test_skeleton_and_animations_in_both_layouts(self):
+        for version in (3, 7):
+            with self.subTest(version=version):
+                parsed = spark_model.parse(flag(version))
+                self.assertEqual(parsed.warnings, [])
+                self.assertEqual([(b.name, b.parent) for b in parsed.bones], [('base', -1), ('tip', 0)])
+                self.assertEqual(parsed.weights, [((1.0, 0),), ((1.0, 0),), ((1.0, 1),), ((1.0, 1),)])   # slots resolved through the face set's list
+                self.assertEqual([(a.flags, a.frames, a.rate, sorted(a.tracks), a.tags) for a in parsed.animations], [(1, 1, 30.0, [1], [(0, 'start')]), (2, 3, 30.0, [1], [(0, 'start')])])
+                self.assertEqual([(n.kind, n.animation, n.children) for n in parsed.nodes], [(1, 0, ()), (1, 1, ()), (2, -1, (0, 1))])
+                self.assertEqual((parsed.sequences[0][:2], parsed.blend_parameters, parsed.solids[0].name, parsed.solids[0].bone), (('spin', 1), ['aim_angle'], 'lid', 1))
+        # A skeleton that does not read leaves a usable static model.
+        broken = spark_model.parse(model(FLAG, FLAG_TRIANGLES, sets=[(0, 0, 2, (5, 0))], bones=FLAG_BONES))
+        self.assertEqual((broken.bones, broken.weights[0], len(broken.triangles)), ([], (), 2))
+        self.assertIn('not read', broken.warnings[0])
+
+    def test_pose_turns_what_the_bone_carries(self):
+        parsed = spark_model.parse(flag())
+        still, _ = spark_pose.pose(parsed, parsed.animations[1], 0)
+        turned, normals = spark_pose.pose(parsed, parsed.animations[1], 1)
+        for got, want in zip(still, parsed.positions):
+            self.assertAlmostEqual(math.dist(got, want), 0, places=6)
+        for got, want in zip(turned, [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 2, 0)]):   # the far upper corner swings up over the post
+            self.assertAlmostEqual(math.dist(got, want), 0, places=6)
+        self.assertAlmostEqual(math.dist(normals[3], (0, 0, 1)), 0, places=6)
+        self.assertEqual(spark_pose.find_sequence(parsed, 'SPIN'), ('spin', 1, False))
+        self.assertEqual(spark_pose.find_sequence(parsed, 'aim'), ('aim', 1, True))     # the blend's first animation that stands alone
+        self.assertIsNone(spark_pose.find_sequence(parsed, 'offset'))                    # relative: offsets, not a pose
+        self.assertIsNone(spark_pose.find_sequence(parsed, 'missing'))
+        # Scale rides down the chain: a base twice as wide carries the tip's corner twice as far.
+        wide = spark_model.parse(flag(animations=[OFFSET, (2, 1, 30.0, {0: [parts(scale=(2, 1, 1))]})]))
+        self.assertAlmostEqual(math.dist(spark_pose.pose(wide, wide.animations[1], 0)[0][3], (2, 1, 0)), 0, places=6)
+
+    def test_compressed_curves_are_sampled(self):
+        curves = {0: [((), ())] * 5, 1: [((0.0,), ((0, 1, 0),)), ((), ()), ((), ()), ((0.0, 1 / 30), (about_z(0), about_z(math.pi / 2))), ((), ())]}
+        parsed = spark_model.parse(flag(animations=[OFFSET, (2, 2, 30.0, {}, curves)]))
+        self.assertEqual((parsed.warnings, sorted(parsed.animations[1].curves), parsed.animations[1].tracks), ([], [0, 1], {}))
+        self.assertAlmostEqual(math.dist(spark_pose.pose(parsed, parsed.animations[1], 1)[0][3], (0, 2, 0)), 0, places=5)
+
+    def test_solids_ride_their_bones(self):
+        parsed = spark_model.parse(flag())
+        worlds = spark_pose.world(parsed.bones, spark_pose.bind_locals(parsed))
+        rows = build_meshes.solid_rows(parsed, options(), 0, (1, 1, 1), worlds)
+        self.assertEqual(([c[0] for c in rows[0][3]], rows[0][0]), ([(0.0, 0.0, 100.0), (100.0, 0.0, 100.0), (0.0, 100.0, 100.0)], 'collision'))
+
+    def native_pose(self, parsed, chosen, signs, frame):
+        positions, _ = spark_pose.pose(parsed, parsed.animations[1], frame)
+        return [build_meshes.to_unreal(tuple(p[k] * signs[k] for k in range(3)), chosen) for p in positions]
+
+    def test_skeletal_files_pose_as_spark_does(self):
+        parsed = spark_model.parse(flag())
+        for mirror, signs in ((False, (1, 1, 1)), (False, (-1, 1, 1)), (True, (1, 1, -1))):
+            with self.subTest(mirror=mirror, signs=signs):
+                chosen = options(mirror=mirror)
+                built = spark_skeletal.build(parsed, chosen, signs, ['SPM0007'], [('spin', 1)])
+                mesh, moves = spark_skeletal.psk(built), spark_skeletal.psa(built)
+                self.assertEqual([b[0] for b in built['bones']], ['SparkRoot', 'base', 'tip'])
+                self.assertEqual([(b[1], b[2]) for b in built['bones']], [(1, 0), (1, 0), (0, 1)])   # children, parent
+                self.assertEqual((built['materials'], built['notes'], built['animations'][0]['looping']), (['SPM0007'], [], True))
+                chunks = spark_skeletal.read_chunks(mesh)
+                self.assertEqual({k: v[1:] for k, v in chunks.items()}, {'ACTRHEAD': (0, 0), 'PNTS0000': (12, 4), 'VTXW0000': (16, 4), 'FACE0000': (12, 2),
+                                                                         'MATT0000': (88, 1), 'REFSKELT': (120, 3), 'RAWWEIGHTS': (12, 4)})
+                self.assertEqual({k: v[1:] for k, v in spark_skeletal.read_chunks(moves).items()}, {'ANIMHEAD': (0, 0), 'BONENAMES': (120, 3), 'ANIMINFO': (168, 1), 'ANIMKEYS': (32, 9)})
+                points, faces = spark_skeletal.engine_pose(mesh)
+                for got, want in zip(points, self.native_pose(parsed, chosen, signs, 0)):
+                    self.assertAlmostEqual(math.dist(got, want), 0, places=3)
+                # In Unreal axes a face's corners turn so that their cross product points out of it.
+                out = build_meshes.to_unreal(tuple(BACK[k] * signs[k] for k in range(3)), chosen)
+                for face in faces:
+                    self.assertGreater(sum(n * o for n, o in zip(cross(*(points[i] for i in face)), out)), 0)
+                for frame in range(3):
+                    posed, _ = spark_skeletal.engine_pose(mesh, moves, 'spin', frame)
+                    for got, want in zip(posed, self.native_pose(parsed, chosen, signs, frame)):
+                        self.assertAlmostEqual(math.dist(got, want), 0, places=3)
+        self.assertEqual(struct.unpack_from('<2f', mesh, spark_skeletal.read_chunks(mesh)['VTXW0000'][0] + 4), (0.0, 1.0))   # V as Spark stores it
+        with self.assertRaisesRegex(ValueError, 'no bones'):
+            spark_skeletal.build(spark_model.parse(model(WEDGE, WEDGE_TRIANGLES)), options(), (1, 1, 1), ['S'], [])
+        stretched = spark_model.parse(flag(animations=[OFFSET, (2, 1, 30.0, {0: [parts(scale=(2, 1, 1))]})]))
+        self.assertIn('scale', spark_skeletal.build(stretched, options(), (1, 1, 1), ['S'], [('spin', 1)])['notes'][0])
+
     def test_real_models(self):
         folder = os.environ.get('SPARK_TEST_MODELS')
         if not folder:
@@ -329,6 +464,19 @@ class ModelTests(unittest.TestCase):
                     agree += sum(n * sum(parsed.normals[i][k] for i in (a, b, c)) for k, n in enumerate(normal)) > 0
                 self.assertGreater(agree, len(parsed.triangles) * 0.9)  # stored winding is the visible side
                 self.assertIn('*MESH_NUMFACES %d' % len(rows), build_meshes.ase('P', build_meshes.build_mesh(rows, [0, 0, 0], pivot=[0, 0, 0]), ['S'] * len(parsed.materials)))
+                self.assertEqual(parsed.warnings, [])
+                whole = [(name, spark_pose.find_sequence(parsed, name)) for name, _, _ in parsed.sequences]
+                whole = [(name, found[1]) for name, found in whole if found][:2]
+                if not whole:
+                    continue
+                built = spark_skeletal.build(parsed, options(), (1, 1, 1), ['S'] * len(parsed.materials), whole)
+                mesh, moves = spark_skeletal.psk(built), spark_skeletal.psa(built)
+                for name, index in whole:
+                    frame = parsed.animations[index].frames // 2
+                    posed, _ = spark_skeletal.engine_pose(mesh, moves, name, frame)
+                    want = [build_meshes.to_unreal(p, options()) for p in spark_pose.pose(parsed, parsed.animations[index], frame)[0]]
+                    if not built['notes']:   # with no bone scale in play, the files pose exactly as Spark does
+                        self.assertLess(max(math.dist(a, b) for a, b in zip(posed, want)), 0.05)
 
 
 class MaterialTests(unittest.TestCase):
@@ -412,7 +560,7 @@ class EntityTests(unittest.TestCase):
                         want = build_meshes.to_unreal([origin[i] + sum(m[i][k] * scaled[k] for k in range(3)) for i in range(3)], chosen)
                         parsed = spark_level.parse(room(entities=[entity('prop_static', [prop('origin', 9, origin), prop('angles', 7, angles), prop('scale', 2, scale), prop('model', 4, 'a.model')])]))
                         signs = []
-                        actors, _ = spark_entities.props(parsed, chosen, [0, 0, 0], {}, lambda name, s: signs.append(s) or {'mesh': 'P.Props.A'})
+                        actors, _ = spark_entities.props(parsed, chosen, [0, 0, 0], {}, lambda name, s, animation: signs.append(s) or {'mesh': 'P.Props.A'})
                         local = build_meshes.to_unreal([point[k] * signs[0][k] for k in range(3)], chosen)
                         moved = spark_entities.transform_rows([('prop', 0, 1, [(local, (0, 0))])], actors[0]['properties'], [0, 0, 0])[0][3][0][0]
                         for got, expected in zip(moved, want):
@@ -490,14 +638,71 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("DrawScale3D=(X=2.0,Y=2.0,Z=2.0)\n    StaticMesh=StaticMesh'Stock.Crates.CrateA'", placed)
             manifest = json.loads((work / 'props-manifest.json').read_text())
             self.assertEqual([row.get('via') for row in manifest], ['converted', 'converted', 'converted', None, None, 'propMap'])
-            self.assertIn('bind pose', manifest[2]['note'])
             self.assertEqual(len(json.loads((work / 'placement-inventory.json').read_text())), 5)
             self.assertEqual((work / 'preview.obj').read_text().count('\nf '), 24)
             self.assertEqual(pipeline.inspect(Path(directory) / 'map.level', [ns2])['models'][0],
                              {'model': 'models/props/crate.model', 'placements': 3, 'found': True, 'formatVersion': 7, 'triangles': 4,
-                              'materials': ['materials/dev/wall.material', 'models/props/crate.material'], 'skinned': False})
+                              'materials': ['materials/dev/wall.material', 'models/props/crate.material'], 'bones': 0, 'sequences': [], 'collisionSolids': 0})
             summary, work = self.convert(directory, data, ns2Roots=[str(ns2)], props=False)
             self.assertEqual((summary['meshes'], summary['propsPlaced']), (1, 0))
+
+    def test_animated_props(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ns2 = Path(directory) / 'ns2'
+            (ns2 / 'models/props').mkdir(parents=True)
+            (ns2 / 'models/props/flag.model').write_bytes(flag())
+            (ns2 / 'models/props/skin.model').write_bytes(model(FLAG, FLAG_TRIANGLES, sets=[(0, 0, 2, (1, 0))], bones=FLAG_BONES) + chunk(19, text('models/props/flag.model')))
+            def dynamic(name, animation, *more):
+                return entity('prop_dynamic', [prop('model', 4, f'models/props/{name}.model'), prop('origin', 9, (2.0, 0.0, 2.0)), prop('animation', 0, animation), *more])
+            data = room(entities=[dynamic('flag', 'spin'), dynamic('flag', 'Spin', prop('scale', 2, (1.0, -1.0, 1.0)), prop('collidable', 1, (0,))),
+                                  dynamic('flag', 'aim'), dynamic('flag', 'nothing'), dynamic('flag', ''), dynamic('skin', 'spin'),
+                                  entity('prop_static', [prop('model', 4, 'models/props/flag.model'), prop('collidable', 1, (0,))])])
+            summary, work = self.convert(directory, data, ns2Roots=[str(ns2)])
+            self.assertEqual((summary['props'], summary['propsPlaced'], summary['propsAnimated'], summary['skeletalMeshes'], summary['propMeshes'], summary['propCollisionMeshes'], summary['animPackage']),
+                             (7, 7, 4, 3, 1, 2, 'Room_ANM'))
+            manifest = json.loads((work / 'props-manifest.json').read_text())
+            self.assertEqual([row['via'] for row in manifest], ['skeletal', 'skeletal', 'skeletal', 'converted', 'converted', 'skeletal', 'converted'])
+            self.assertEqual([row.get('native_mesh') for row in manifest][:4], ['Room_ANM.A0000_flag', 'Room_ANM.A0001_flag_mpnp', 'Room_ANM.A0000_flag', 'Room_STM.Props.P0000_flag'])
+            self.assertTrue(any('blends several' in note for note in manifest[2]['notes']) and any("no animation 'nothing'" in note for note in manifest[3]['notes']))
+            self.assertEqual(('collision' in manifest[0], 'collision' in manifest[1], manifest[1]['collidable']), (True, False, False))
+            skeletal = json.loads((work / 'skeletal-inventory.json').read_text())
+            self.assertEqual([(m['name'], m['animation'], m['bones'], [q['name'] for q in m['sequences']], m['material_slots']) for m in skeletal],
+                             [('A0000_flag', 'Room_ANM.A0000_flag_Anims', 3, ['spin', 'aim'], ['SPM0002']), ('A0001_flag_mpnp', 'Room_ANM.A0001_flag_mpnp_Anims', 3, ['spin'], ['SPM0002']),
+                              ('A0002_skin', 'Room_ANM.A0002_skin_Anims', 3, ['spin'], ['SPM0002'])])
+            job = json.loads((work / 'anim-job.json').read_text())
+            self.assertTrue(job['commands'][0].startswith('OBJ LOAD FILE="') and job['commands'][0].endswith('Room_STM.usx"'))
+            self.assertEqual(len(job['commands']), 1)
+            self.assertTrue(job['animCommands'][0].endswith('A0000_flag.psk" PACKAGE="Room_ANM" NAME="A0000_flag" YAW=0 PITCH=0 ROLL=0'))
+            self.assertTrue(job['animCommands'][3].endswith('A0000_flag.psa" PACKAGE="Room_ANM" NAME="A0000_flag_Anims" YAW=0 PITCH=0 ROLL=0'))
+            self.assertEqual(job['defaultAnimations'][0], {'mesh': 'Room_ANM.A0000_flag', 'animation': 'Room_ANM.A0000_flag_Anims'})
+            self.assertTrue(job['after'][0].startswith('OBJ SAVEPACKAGE PACKAGE=Room_ANM FILE="') and job['after'][0].endswith('Room_ANM.ukx"'))
+            self.assertEqual(len(job['expected']), 6)
+            posed, _ = spark_skeletal.engine_pose((work / 'assets/skeletal/A0000_flag.psk').read_bytes(), (work / 'assets/skeletal/A0000_flag.psa').read_bytes(), 'spin', 1)
+            self.assertAlmostEqual(math.dist(posed[3], (0, 0, 200)), 0, places=3)
+            map_job = json.loads((work / 'map-job.json').read_text())
+            self.assertEqual([c.split(' FILE=')[0] for c in map_job['commands']], ['OBJ LOAD', 'OBJ LOAD', 'MAP IMPORTADD'])
+            self.assertIn('MyLevel.SparkProp_0000_Collision', map_job['expected'])
+            self.assertIn('Mesh', map_job['inspectFields'])
+            reload = json.loads((work / 'reload-job.json').read_text())
+            self.assertEqual([c.split(' FILE=')[0] for c in reload['commands']], ['OBJ LOAD', 'OBJ LOAD', 'MAP LOAD'])
+            placed = (work / 'Placements.t3d').read_text()
+            self.assertIn("Begin Actor Class=SBase.SAnimatedMesh Name=SparkProp_0000\n    Location=(X=8.0,Y=8.0,Z=-144.0)\n    Rotation=(Pitch=0,Yaw=0,Roll=0)\n    DrawScale=1\n"
+                          "    DrawScale3D=(X=1.0,Y=1.0,Z=1.0)\n    Mesh=SkeletalMesh'Room_ANM.A0000_flag'\n    DrawType=DT_Mesh\n    bHidden=False\n"
+                          "    Animations(0)=spin\n    LoopStatus_0forInfinite(0)=0\n    bAutoStart=True\nEnd Actor", placed)
+            self.assertIn("Name=SparkProp_0000_Collision", placed)
+            self.assertIn("StaticMesh=StaticMesh'Room_STM.Collision.PC0000_flag'\n    DrawType=DT_StaticMesh\n    bHidden=True", placed)
+            self.assertNotIn('SparkProp_0001_Collision', placed)
+            self.assertIn("StaticMesh=StaticMesh'Room_STM.Props.P0000_flag'\n    DrawType=DT_StaticMesh\n    bHidden=False\n    bCollideActors=False\n    bBlockActors=False\n    bBlockPlayers=False", placed)
+            self.assertEqual((work / 'preview.obj').read_text().count('\nf '), 12 + 7 * 2)
+            report = pipeline.inspect(Path(directory) / 'map.level', [ns2])['models']
+            self.assertEqual((report[0]['bones'], report[0]['sequences'], report[0]['collisionSolids'], report[1]['animationModel']), (2, ['spin', 'aim', 'offset'], 1, 'models/props/flag.model'))
+            # Without skeletal meshes, an animated prop is a static mesh held in the animation's first frame.
+            summary, work = self.convert(directory, data, ns2Roots=[str(ns2)], animatedProps=False)
+            self.assertEqual((summary['propsAnimated'], summary['skeletalMeshes'], summary['animPackage'], (work / 'anim-job.json').exists()), (0, 0, None, False))
+            names = [m['name'] for m in json.loads((work / 'delivery-inventory.json').read_text())]
+            self.assertEqual(names[1:], ['P0000_flag_spin', 'P0001_flag_spin_mpnp', 'P0002_flag', 'P0003_skin_spin'])
+            with self.assertRaisesRegex(ValueError, 'animPackage'):
+                self.convert(directory, data, ns2Roots=[str(ns2)], animPackage='Room_STM')
 
     def test_verify_matches_native_reports(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -515,6 +720,36 @@ class PipelineTests(unittest.TestCase):
             (work / 'native-reloaded.json').write_text(json.dumps(native))
             with self.assertRaises(AssertionError):
                 verify.verify(work, 'Room_STM')
+
+    def test_verify_reports_unlinked_skeletal_meshes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ns2 = Path(directory) / 'ns2'
+            (ns2 / 'models').mkdir(parents=True)
+            (ns2 / 'models/flag.model').write_bytes(flag())
+            data = room(entities=[entity('prop_dynamic', [prop('model', 4, 'models/flag.model'), prop('animation', 0, 'spin')])])
+            _, work = self.convert(directory, data, ns2Roots=[str(ns2)])
+            rows = json.loads((work / 'placement-inventory.json').read_text())
+            def held(r):
+                q = r['native_properties']
+                out = {'Location': {k: float(v) for k, v in q['Location'].items()}, 'Rotation': {'Pitch': 0, 'Yaw': 0, 'Roll': 0}, 'DrawScale': 1.0,
+                       'DrawScale3D': {'X': 1.0, 'Y': 1.0, 'Z': 1.0}, 'bHidden': q['bHidden'] == 'True', 'StaticMesh': None, 'Mesh': None}
+                out['Mesh' if 'Mesh' in q else 'StaticMesh'] = r['native_mesh']
+                return out
+            native = {r['actor']: held(r) for r in rows}
+            self.assertEqual([r['source']['kind'] for r in rows], ['visible', 'animated prop', 'prop collision'])
+            (work / 'native-created.json').write_text(json.dumps(native))
+            (work / 'native-reloaded.json').write_text(json.dumps(native))
+            (work / 'worker/System').mkdir(parents=True)
+            meshes = json.loads((work / 'delivery-inventory.json').read_text())
+            (work / 'worker/System/native-imported-properties.json').write_text(json.dumps({m['native']: {'Materials': [{'Material': 'Room_STM.' + s} for s in m['material_slots']]} for m in meshes}))
+            result = verify.verify(work, 'Room_STM')   # a worker that links nothing: the run passes and says what to do by hand
+            self.assertEqual((result['passed'], result['skeletalMeshesNotLinked']), (True, ['Room_ANM.A0000_flag']))
+            self.assertIn('Use Current', result['action'])
+            (work / 'worker/System/native-animation-links.json').write_text(json.dumps({'offset': 0, 'links': {'Room_ANM.A0000_flag': None}}))
+            self.assertEqual(verify.verify(work, 'Room_STM')['skeletalMeshesNotLinked'], ['Room_ANM.A0000_flag'])
+            (work / 'worker/System/native-animation-links.json').write_text(json.dumps({'offset': 400, 'links': {'room_anm.A0000_flag': 'Room_ANM.A0000_flag_Anims'}}))
+            result = verify.verify(work, 'Room_STM')
+            self.assertEqual((result['skeletalMeshes'], result['skeletalMeshesNotLinked'], 'action' in result), (1, [], False))
 
     def test_bad_package_and_far_geometry_refused(self):
         with tempfile.TemporaryDirectory() as directory:
