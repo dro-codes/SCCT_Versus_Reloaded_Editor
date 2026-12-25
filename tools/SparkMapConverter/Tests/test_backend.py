@@ -2,7 +2,8 @@
 in both the old (format 4) and the newer record layouts.
 
 Set SPARK_TEST_LEVELS to a folder of real .level files to parse and convert
-each of them as well.
+each of them as well, and SPARK_TEST_MODELS to a folder holding real .model
+files (searched recursively) to read and convert each of those.
 """
 import json
 import math
@@ -20,6 +21,7 @@ import pipeline
 import spark_entities
 import spark_level
 import spark_materials
+import spark_model
 import spark_uv
 import triangulate
 import verify
@@ -100,6 +102,29 @@ WALLS = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
 def room(**kwargs):
     faces = [(0, [FLOOR]), (1, [CEILING])] + [(1, [w]) for w in WALLS]
     return level(ROOM, faces, ['materials/dev/floor.material', 'materials/dev/wall.material'], **kwargs)
+
+
+def model(vertices, triangles, materials=('models/props/crate.material',), sets=None, version=7, bones=1):
+    """vertices: (position, normal, uv). sets: (material, first triangle, count); one set of everything by default."""
+    def vertex(position, normal, uv):
+        body = struct.pack('<14f', *position, *normal, 1, 0, 0, 0, 0, 1, *uv)
+        return body + (struct.pack('<I', 0xFFFFFFFF) if version > 3 else b'') + struct.pack('<fIfIfIfI', 1, 0, 0, 0, 0, 0, 0, 0)
+    sets = sets or [(0, 0, len(triangles))]
+    data = b'MDL' + bytes([version])
+    data += chunk(1, struct.pack('<I', len(vertices)) + b''.join(vertex(*v) for v in vertices))
+    data += chunk(2, struct.pack('<I', len(triangles) * 3) + b''.join(struct.pack('<3I', *t) for t in triangles))
+    data += chunk(3, struct.pack('<I', len(sets)) + b''.join(struct.pack('<5I', m, first, count, 1, 0) for m, first, count in sets))
+    data += chunk(6, struct.pack('<I', bones) + b'\0' * 8)
+    data += chunk(4, struct.pack('<I', len(materials)) + b''.join(text(m) for m in materials))
+    return data + chunk(17, struct.pack('<6f', 0, 0, 0, 1, 1, 1))
+
+
+# A lopsided wedge on the ground, so that turning or mirroring it shows: a floor
+# quad facing up (smooth) and a wall facing +X with its own normals.
+UP, EAST = (0, 1, 0), (1, 0, 0)
+WEDGE = [((0, 0, 0), UP, (0, 0)), ((0, 0, 2), UP, (0, 1)), ((1, 0, 2), UP, (1, 1)), ((1, 0, 0), UP, (1, 0)),
+         ((1, 0, 0), EAST, (0, 1)), ((1, 0, 2), EAST, (1, 1)), ((1, 0.5, 2), EAST, (1, 0)), ((1, 0.5, 0), EAST, (0, 0))]
+WEDGE_TRIANGLES = [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6)]
 
 
 def options(**extra):
@@ -240,7 +265,77 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(report['faces_left_out_occlusion'], 1)
 
 
+class ModelTests(unittest.TestCase):
+    def native(self, mesh):
+        """Triangles as the editor holds them after ASE import: Y restored, faces reversed with it."""
+        return [[[mesh['vertices'][i][0], -mesh['vertices'][i][1], mesh['vertices'][i][2]] for i in (a, c, b)] for (a, b, c), _, _, _ in mesh['faces']]
+
+    def test_both_vertex_layouts(self):
+        for version in (3, 7):
+            with self.subTest(version=version):
+                parsed = spark_model.parse(model(WEDGE, WEDGE_TRIANGLES, ('a.material', 'b.material'), [(0, 0, 2), (1, 2, 2)], version=version, bones=4))
+                self.assertEqual((parsed.version, len(parsed.positions), parsed.triangles[3], parsed.materials, parsed.bones), (version, 8, (4, 7, 6), ['a.material', 'b.material'], 4))
+                self.assertEqual((parsed.positions[6], parsed.normals[6], parsed.uvs[6]), ((1.0, 0.5, 2.0), (1.0, 0.0, 0.0), (1.0, 0.0)))
+                self.assertEqual([(f.material, f.first, f.count) for f in parsed.face_sets], [(0, 0, 2), (1, 2, 2)])
+                self.assertEqual(parsed.bounds, ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)))
+
+    def test_unknown_layouts_are_refused(self):
+        good = model(WEDGE, WEDGE_TRIANGLES)
+        with self.assertRaisesRegex(spark_level.FormatError, 'MDL'):
+            spark_model.parse(b'LVL\x04' + good[4:])
+        with self.assertRaisesRegex(spark_level.FormatError, 'known layout'):
+            spark_model.parse(b'MDL\x09' + chunk(1, struct.pack('<I', 2) + b'\0' * 200) + good[4 + 8 + 4 + 8 * 92:])
+        with self.assertRaisesRegex(spark_level.FormatError, 'does not have'):
+            spark_model.parse(model(WEDGE, [(0, 1, 99)]))
+        with self.assertRaisesRegex(spark_level.FormatError, 'reaches past'):
+            spark_model.parse(model(WEDGE, WEDGE_TRIANGLES, sets=[(0, 2, 5)]))
+        with self.assertRaisesRegex(spark_level.FormatError, 'no Indices'):
+            spark_model.parse(b'MDL\x07' + chunk(1, struct.pack('<I', 0)))
+
+    def test_mesh_faces_the_way_its_normals_do(self):
+        parsed = spark_model.parse(model(WEDGE, WEDGE_TRIANGLES))
+        for mirror, signs in ((False, (1, 1, 1)), (False, (-1, 1, 1)), (False, (1, -1, -1)), (True, (1, 1, 1)), (True, (1, 1, -1))):
+            with self.subTest(mirror=mirror, signs=signs):
+                rows, dropped = build_meshes.model_rows(parsed, options(mirror=mirror), {0: 5}, signs)
+                self.assertEqual((len(rows), dropped, {r[0] for r in rows}, {r[1] for r in rows}), (4, 0, {'prop'}, {5}))
+                mesh = build_meshes.build_mesh(rows, [0, 0, 0], pivot=[0, 0, 0])
+                self.assertEqual(mesh['pivot'], [0, 0, 0])
+                east = -1 if (signs[0] < 0) != mirror else 1
+                for triangle, want in zip(self.native(mesh), [(0, 0, signs[1])] * 2 + [(east, 0, 0)] * 2):
+                    self.assertGreater(sum(n * w for n, w in zip(cross(*triangle), want)), 0)
+        rows, _ = build_meshes.model_rows(parsed, options(), {0: 0})
+        self.assertEqual(build_meshes.bounds(rows), [[0, 0, 0], [100, 200, 50]])  # Spark x, z, y in Unreal units
+        self.assertEqual([uv for _, uv in rows[2][3]], [(0, 0.0), (1, 1.0), (1, 0.0)])  # V turned up for ASE
+
+    def test_smoothing_follows_split_normals(self):
+        parsed = spark_model.parse(model(WEDGE, WEDGE_TRIANGLES))
+        groups, crowded = build_meshes.model_smoothing(parsed)
+        self.assertEqual((groups[0], groups[2], crowded), (groups[1], groups[3], 0))
+        self.assertNotEqual(groups[0], groups[2])
+
+    def test_real_models(self):
+        folder = os.environ.get('SPARK_TEST_MODELS')
+        if not folder:
+            self.skipTest('SPARK_TEST_MODELS is not set')
+        for file in sorted(Path(folder).rglob('*.model')):
+            with self.subTest(model=file.name):
+                parsed = spark_model.load(file)
+                rows, dropped = build_meshes.model_rows(parsed, options(), {i: i for i in range(len(parsed.materials))})
+                self.assertGreater(len(rows), 0)
+                self.assertLess(dropped, len(parsed.triangles) * 0.05)
+                agree = 0
+                for a, b, c in parsed.triangles:
+                    normal = cross(*(parsed.positions[i] for i in (a, b, c)))
+                    agree += sum(n * sum(parsed.normals[i][k] for i in (a, b, c)) for k, n in enumerate(normal)) > 0
+                self.assertGreater(agree, len(parsed.triangles) * 0.9)  # stored winding is the visible side
+                self.assertIn('*MESH_NUMFACES %d' % len(rows), build_meshes.ase('P', build_meshes.build_mesh(rows, [0, 0, 0], pivot=[0, 0, 0]), ['S'] * len(parsed.materials)))
+
+
 class MaterialTests(unittest.TestCase):
+    def test_early_xml_material(self):
+        fields = spark_materials.parse_material('<material>\n <maps>\n  <map type="texture" value="models/a/a.dds" />\n  <map type="bump" value="models/a/a_bump.dds" />\n </maps>\n</material>')
+        self.assertEqual(fields, {'albedoMap': 'models/a/a.dds', 'normalMap': 'models/a/a_bump.dds'})
+
     def test_parse_and_resolve(self):
         fields = spark_materials.parse_material('shader = "shaders/Level_alpha.surface_shader"\nalbedoMap = "materials/dev/Grate.dds"\n  normalMap="x_normal.dds"\nscale = 2\n')
         self.assertEqual(fields, {'shader': 'shaders/Level_alpha.surface_shader', 'albedoMap': 'materials/dev/Grate.dds', 'normalMap': 'x_normal.dds', 'scale': '2'})
@@ -304,6 +399,25 @@ class EntityTests(unittest.TestCase):
         self.assertEqual(actors[0]['properties']['DrawScale3D'], {'X': '1.0', 'Y': '3.0', 'Z': '2.0'})
         self.assertEqual(actors[0]['properties']['Location'], {'X': '110.0', 'Y': '220.0', 'Z': '30.0'})
 
+    def test_prop_rotator_matches_the_spark_transform(self):
+        # A point of the mesh, placed by the actor the converter writes, lands where Spark puts it.
+        point, origin = (0.3, 1.1, -0.7), (2.0, 1.0, 3.0)
+        for mirror in (False, True):
+            for angles in ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.6, 0.0), (0.4, 0.0, 0.0), (0.5, -0.7, 2.2), (-1.2, 0.3, -2.9)):
+                for scale in ((1.0, 1.0, 1.0), (2.0, 0.5, 3.0), (-1.0, 1.0, 2.0)):
+                    with self.subTest(mirror=mirror, angles=angles, scale=scale):
+                        chosen = options(mirror=mirror)
+                        m = spark_entities._matrix(*angles)
+                        scaled = [point[k] * scale[k] for k in range(3)]
+                        want = build_meshes.to_unreal([origin[i] + sum(m[i][k] * scaled[k] for k in range(3)) for i in range(3)], chosen)
+                        parsed = spark_level.parse(room(entities=[entity('prop_static', [prop('origin', 9, origin), prop('angles', 7, angles), prop('scale', 2, scale), prop('model', 4, 'a.model')])]))
+                        signs = []
+                        actors, _ = spark_entities.props(parsed, chosen, [0, 0, 0], {}, lambda name, s: signs.append(s) or {'mesh': 'P.Props.A'})
+                        local = build_meshes.to_unreal([point[k] * signs[0][k] for k in range(3)], chosen)
+                        moved = spark_entities.transform_rows([('prop', 0, 1, [(local, (0, 0))])], actors[0]['properties'], [0, 0, 0])[0][3][0][0]
+                        for got, expected in zip(moved, want):
+                            self.assertAlmostEqual(got, expected, delta=0.05)  # rotators are 1/65536 of a turn
+
     def test_hints_keep_gameplay_entities(self):
         parsed = spark_level.parse(room(entities=[entity('tech_point', [prop('origin', 9, (1.0, 0.0, 2.0)), prop('cameraHeight', 9, (10.0,))])]))
         self.assertEqual(spark_entities.hints(parsed, options(), [0, 0, 0]), [{'class': 'tech_point', 'at': [100.0, 200.0, 0.0], 'yaw': 90.0, 'properties': {'cameraHeight': 1000.0}}])
@@ -341,6 +455,49 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(set(rows[0]), {'actor', 'native_mesh', 'native_properties', 'source'})
             self.assertEqual(len(json.loads((work / 'material-exceptions.json').read_text())), 2)
             self.assertTrue((work / 'preview.obj').read_text().count('\nf ') == 12)
+
+    def test_props_are_converted_and_placed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ns2 = Path(directory) / 'ns2'
+            (ns2 / 'models/props').mkdir(parents=True)
+            (ns2 / 'models/props/Crate.model').write_bytes(model(WEDGE, WEDGE_TRIANGLES, ('materials/dev/wall.material', 'models/props/crate.material'), [(0, 0, 2), (1, 2, 2)]))
+            (ns2 / 'models/props/broken.model').write_bytes(b'MDL\x07' + chunk(1, struct.pack('<I', 1) + b'\0' * 10))
+            crate = [prop('model', 4, 'models/props/crate.model'), prop('origin', 9, (2.0, 0.0, 2.0))]
+            data = room(entities=[entity('prop_static', crate + [prop('angles', 7, (0.0, 0.0, math.pi / 2))]),
+                                  entity('prop_static', crate + [prop('scale', 2, (2.0, 1.0, 1.0))]),
+                                  entity('prop_dynamic', crate + [prop('scale', 2, (-1.0, 1.0, 1.0))]),
+                                  entity('prop_static', [prop('model', 4, 'models/props/broken.model')]),
+                                  entity('prop_static', [prop('model', 4, 'models/props/gone.model')]),
+                                  entity('prop_static', [prop('model', 4, 'models/props/stock.model')])])
+            (Path(directory) / 'map.json').write_text(json.dumps({'models/props/stock.model': {'mesh': 'Stock.Crates.CrateA', 'scale': 2}}))
+            summary, work = self.convert(directory, data, ns2Roots=[str(ns2)], propMap=str(Path(directory) / 'map.json'))
+            self.assertEqual((summary['meshes'], summary['triangles'], summary['props'], summary['propsPlaced'], summary['propMeshes'], summary['propTrianglesPlaced']), (3, 12, 6, 4, 2, 12))
+            self.assertEqual(summary['materials'], 3)  # the wall is shared by the level and the crate
+            self.assertEqual(set(summary['propModelsNotPlaced']), {'models/props/broken.model', 'models/props/gone.model'})
+            self.assertIn('could not be read', summary['propModelsNotPlaced']['models/props/broken.model']['reason'])
+            self.assertIn('not found', summary['propModelsNotPlaced']['models/props/gone.model']['reason'])
+            build = json.loads((work / 'build-job.json').read_text())
+            self.assertEqual([c.split(' NAME=')[1] for c in build['meshCommands'][1:]], ['P0000_crate PACKAGE=Room_STM GROUP=Props', 'P0001_crate_mnpp PACKAGE=Room_STM GROUP=Props'])
+            self.assertEqual(build['expected'][1:], ['Room_STM.Props.P0000_crate', 'Room_STM.Props.P0001_crate_mnpp'])
+            ase = (work / 'assets/ase/P0000_crate.ase').read_text()
+            self.assertEqual(re.findall(r'\*BITMAP "(\w+)\.tga"', ase), ['SPM0001', 'SPM0002'])
+            self.assertEqual(re.findall(r'\*MESH_VERTEX\s+5\s+(\S+)\s+(\S+)\s+(\S+)', ase), [('100', '0', '50')])
+            job = json.loads((work / 'map-job.json').read_text())
+            self.assertEqual(job['expected'], ['MyLevel.Spark_M0000'] + [f'MyLevel.SparkProp_000{i}' for i in range(4)])
+            placed = (work / 'Placements.t3d').read_text()
+            self.assertIn("Name=SparkProp_0000\n    Location=(X=8.0,Y=8.0,Z=-144.0)\n    Rotation=(Pitch=0,Yaw=49152,Roll=0)", placed)
+            self.assertIn("DrawScale3D=(X=1.0,Y=1.0,Z=1.0)\n    StaticMesh=StaticMesh'Room_STM.Props.P0001_crate_mnpp'", placed)
+            self.assertIn("DrawScale3D=(X=2.0,Y=2.0,Z=2.0)\n    StaticMesh=StaticMesh'Stock.Crates.CrateA'", placed)
+            manifest = json.loads((work / 'props-manifest.json').read_text())
+            self.assertEqual([row.get('via') for row in manifest], ['converted', 'converted', 'converted', None, None, 'propMap'])
+            self.assertIn('bind pose', manifest[2]['note'])
+            self.assertEqual(len(json.loads((work / 'placement-inventory.json').read_text())), 5)
+            self.assertEqual((work / 'preview.obj').read_text().count('\nf '), 24)
+            self.assertEqual(pipeline.inspect(Path(directory) / 'map.level', [ns2])['models'][0],
+                             {'model': 'models/props/crate.model', 'placements': 3, 'found': True, 'formatVersion': 7, 'triangles': 4,
+                              'materials': ['materials/dev/wall.material', 'models/props/crate.material'], 'skinned': False})
+            summary, work = self.convert(directory, data, ns2Roots=[str(ns2)], props=False)
+            self.assertEqual((summary['meshes'], summary['propsPlaced']), (1, 0))
 
     def test_verify_matches_native_reports(self):
         with tempfile.TemporaryDirectory() as directory:
