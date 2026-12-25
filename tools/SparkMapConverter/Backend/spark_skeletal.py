@@ -83,7 +83,7 @@ def build(model, options, signs, slots, sequences):
     """Everything the two files hold, for one model mirrored by signs.
 
     slots: the material name for each of the model's materials. sequences:
-    (name, animation index) pairs to write. Returns a dict with points,
+    (name, spark_pose.Clip) pairs to write. Returns a dict with points,
     wedges, faces, materials, bones, influences, animations and notes;
     raises ValueError when the model cannot be a PSK."""
     if not model.bones:
@@ -136,14 +136,13 @@ def build(model, options, signs, slots, sequences):
         raise ValueError(f'The model needs {len(wedges)} wedges; a PSK holds {LIMIT}.')
 
     notes, animations, worst = [], [], 0.0
-    for name, index in sequences:
-        animation = model.animations[index]
+    for name, clip in sequences:
         keys = []
-        for frame in range(max(animation.frames, 1)):
-            local, stretch = _locals(model, spark_pose.frame_parts(model, animation, frame), axes, k)
+        for parts in clip.frames:
+            local, stretch = _locals(model, parts, axes, k)
             worst = max([worst] + [abs(stretch[b][i] / bind_stretch[b][i] - 1.0) for b in range(len(model.bones)) for i in range(3)])
             keys.append([((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))] + [_key(local[bone]) for bone in order])
-        animations.append({'name': name, 'rate': animation.rate, 'keys': keys, 'looping': bool(animation.flags & spark_pose.LOOPING)})
+        animations.append({'name': name, 'rate': clip.rate, 'keys': keys, 'looping': clip.looping})
     if worst > 0.02:
         notes.append(f'Bones change scale by up to {worst * 100:.0f}% in the animation; a skeletal mesh has no bone scale, so that part of the motion is lost.')
     return {'points': points, 'wedges': wedges, 'faces': faces, 'materials': [slots[i] for i in used], 'bones': bones,

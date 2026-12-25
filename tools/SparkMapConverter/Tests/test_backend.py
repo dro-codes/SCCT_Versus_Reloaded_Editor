@@ -147,7 +147,7 @@ def model(vertices, triangles, materials=('models/props/crate.material',), sets=
         data += chunk(7, body)
         data += chunk(8, struct.pack('<I', len(nodes)) + b''.join(struct.pack('<' + ''.join('f' if isinstance(x, float) else 'I' for x in node), *node) for node in nodes))
         data += chunk(9, struct.pack('<I', len(sequences)) + b''.join(text(name) + struct.pack('<If', node, seconds) for name, node, seconds in sequences))
-        data += chunk(10, struct.pack('<I', 1) + text('aim_angle'))
+        data += chunk(10, struct.pack('<I', 2) + text('aim_angle') + text('turn'))
     if solids:
         data += chunk(5, struct.pack('<I', len(solids)) + b''.join(
             text(name) + struct.pack('<I', bone % 2 ** 32) + struct.pack('<12f', 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0) + struct.pack('<f', 1.0)
@@ -163,13 +163,20 @@ FLAG = [((0, 0, 0), BACK, (0, 1), ((1.0, 1),)), ((1, 0, 0), BACK, (1, 1), ((1.0,
 FLAG_TRIANGLES = [(0, 1, 2), (1, 3, 2)]
 FLAG_BONES = [('base', -1, parts()), ('tip', 0, parts((0, 1, 0)))]
 SPIN = (2, 3, 30.0, {1: [parts((0, 1, 0), about_z(a)) for a in (0, math.pi / 2, math.pi)]})
-OFFSET = (1, 1, 30.0, {1: [parts()]})
+OFFSET = (1, 1, 30.0, {1: [parts()]})                    # relative: changes nothing
+RAISE = (1, 1, 30.0, {1: [parts((0, 1, 0))]})            # relative: the tip one metre further up
+QUARTER = (0, 1, 30.0, {1: [parts((0, 1, 0), about_z(math.pi / 2))]})
+UPRIGHT = (0, 1, 30.0, {1: [parts((0, 1, 0))]})
+# Nodes 0 to 4 play one animation each. 5 blends "nothing" into "raised" along aim_angle; 6 layers that on
+# the spin; 7 blends two poses along turn; 8 does the same round a wrapping range.
+FLAG_NODES = [(1, 0, 0), (1, 0, 1), (1, 0, 2), (1, 0, 3), (1, 0, 4), (2, 0, 0, 0.0, 360.0, 2, 0, 2), (3, 0, 2, 1, 5),
+              (2, 0, 1, 0.0, 1.0, 2, 4, 3), (2, 1, 1, 0.0, 1.0, 2, 4, 3)]
 
 
 def flag(version=7, **extra):
-    """The flag with its spin, a relative animation, a blend of the two and a collision solid on the tip."""
-    fields = dict(sets=[(0, 0, 2, (1, 0))], bones=FLAG_BONES, animations=[OFFSET, SPIN],
-                  nodes=[(1, 0, 0), (1, 0, 1), (2, 0, 0, 0.0, 360.0, 2, 0, 1)], sequences=[('spin', 1, 0.1), ('aim', 2, 0.0), ('offset', 0, 0.0)],
+    """The flag with its spin, relative animations, blends, a layer of the two and a collision solid on the tip."""
+    fields = dict(sets=[(0, 0, 2, (1, 0))], bones=FLAG_BONES, animations=[OFFSET, SPIN, RAISE, QUARTER, UPRIGHT], nodes=FLAG_NODES,
+                  sequences=[('spin', 1, 0.1), ('aim', 6, 0.0), ('offset', 0, 0.0), ('turn', 7, 0.0), ('swing', 8, 0.0)],
                   solids=[('lid', 1, [(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)])])
     fields.update(extra)
     return model(FLAG, FLAG_TRIANGLES, version=version, **fields)
@@ -376,9 +383,9 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual(parsed.warnings, [])
                 self.assertEqual([(b.name, b.parent) for b in parsed.bones], [('base', -1), ('tip', 0)])
                 self.assertEqual(parsed.weights, [((1.0, 0),), ((1.0, 0),), ((1.0, 1),), ((1.0, 1),)])   # slots resolved through the face set's list
-                self.assertEqual([(a.flags, a.frames, a.rate, sorted(a.tracks), a.tags) for a in parsed.animations], [(1, 1, 30.0, [1], [(0, 'start')]), (2, 3, 30.0, [1], [(0, 'start')])])
-                self.assertEqual([(n.kind, n.animation, n.children) for n in parsed.nodes], [(1, 0, ()), (1, 1, ()), (2, -1, (0, 1))])
-                self.assertEqual((parsed.sequences[0][:2], parsed.blend_parameters, parsed.solids[0].name, parsed.solids[0].bone), (('spin', 1), ['aim_angle'], 'lid', 1))
+                self.assertEqual([(a.flags, a.frames, a.rate, sorted(a.tracks), a.tags) for a in parsed.animations][:2], [(1, 1, 30.0, [1], [(0, 'start')]), (2, 3, 30.0, [1], [(0, 'start')])])
+                self.assertEqual([(n.kind, n.flags, n.animation, n.parameter, n.high, n.children) for n in parsed.nodes][4:], [(1, 0, 4, -1, 0.0, ()), (2, 0, -1, 0, 360.0, (0, 2)), (3, 0, -1, -1, 0.0, (1, 5)), (2, 0, -1, 1, 1.0, (4, 3)), (2, 1, -1, 1, 1.0, (4, 3))])
+                self.assertEqual((parsed.sequences[0][:2], parsed.blend_parameters, parsed.solids[0].name, parsed.solids[0].bone), (('spin', 1), ['aim_angle', 'turn'], 'lid', 1))
         # A skeleton that does not read leaves a usable static model.
         broken = spark_model.parse(model(FLAG, FLAG_TRIANGLES, sets=[(0, 0, 2, (5, 0))], bones=FLAG_BONES))
         self.assertEqual((broken.bones, broken.weights[0], len(broken.triangles)), ([], (), 2))
@@ -393,13 +400,60 @@ class ModelTests(unittest.TestCase):
         for got, want in zip(turned, [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 2, 0)]):   # the far upper corner swings up over the post
             self.assertAlmostEqual(math.dist(got, want), 0, places=6)
         self.assertAlmostEqual(math.dist(normals[3], (0, 0, 1)), 0, places=6)
-        self.assertEqual(spark_pose.find_sequence(parsed, 'SPIN'), ('spin', 1, False))
-        self.assertEqual(spark_pose.find_sequence(parsed, 'aim'), ('aim', 1, True))     # the blend's first animation that stands alone
-        self.assertIsNone(spark_pose.find_sequence(parsed, 'offset'))                    # relative: offsets, not a pose
-        self.assertIsNone(spark_pose.find_sequence(parsed, 'missing'))
+        self.assertEqual((spark_pose.find_sequence(parsed, 'SPIN'), spark_pose.find_sequence(parsed, 'aim'), spark_pose.find_sequence(parsed, 'missing')), (('spin', 1), ('aim', 6), None))
         # Scale rides down the chain: a base twice as wide carries the tip's corner twice as far.
-        wide = spark_model.parse(flag(animations=[OFFSET, (2, 1, 30.0, {0: [parts(scale=(2, 1, 1))]})]))
+        wide = spark_model.parse(flag(animations=[OFFSET, (2, 1, 30.0, {0: [parts(scale=(2, 1, 1))]}), RAISE, QUARTER, UPRIGHT]))
         self.assertAlmostEqual(math.dist(spark_pose.pose(wide, wide.animations[1], 0)[0][3], (2, 1, 0)), 0, places=6)
+
+    def corner(self, parsed, clip, frame=0):
+        """Where the flag's far upper corner is in a frame of a baked sequence."""
+        return spark_pose.pose_parts(parsed, clip.frames[frame])[0][3]
+
+    def test_layers_and_blends_are_played_into_keyframes(self):
+        parsed = spark_model.parse(flag())
+        spin = spark_pose.bake(parsed, 1)
+        self.assertEqual((len(spin.frames), spin.rate, spin.looping, spin.notes, spin.animations), (3, 30.0, True, [], [1]))
+        # The layer: the spin, with the relative blend on top. At aim_angle 0 the blend adds nothing.
+        still = spark_pose.bake(parsed, 6)
+        self.assertEqual((still.frames, still.looping, still.animations), (spin.frames, True, [1, 0]))
+        self.assertIn("'aim_angle' is held at 0 (range 0 to 360)", still.notes[0])
+        half = spark_pose.bake(parsed, 6, {'aim_angle': 180})   # half way to "raised": the tip half a metre up, still spinning
+        self.assertEqual((len(half.frames), half.animations), (3, [1, 0, 2]))
+        for frame, want in enumerate([(1, 1.5, 0), (0, 2.5, 0), (-1, 1.5, 0)]):
+            self.assertAlmostEqual(math.dist(self.corner(parsed, half, frame), want), 0, places=6)
+        self.assertAlmostEqual(math.dist(self.corner(parsed, spark_pose.bake(parsed, 6, {'aim_angle': 999}), 1), (0, 3, 0)), 0, places=6)   # held inside the range
+        # A lone relative animation plays on the bind pose.
+        alone = spark_pose.bake(parsed, 2)
+        self.assertEqual(len(alone.frames), 1)
+        self.assertAlmostEqual(math.dist(self.corner(parsed, alone), (1, 2, 0)), 0, places=6)
+        # A blend of two poses turns the short way between them, at an even rate.
+        for value, angle in ((0, 0), (0.5, 45), (1, 90), (-3, 0)):
+            turned = spark_pose.bake(parsed, 7, {'turn': value})
+            want = (math.cos(math.radians(angle)), 1 + math.sin(math.radians(angle)), 0)
+            self.assertAlmostEqual(math.dist(self.corner(parsed, turned), want), 0, places=6)
+        # A wrapping blend spreads its children round the range: the last leads back to the first.
+        for value, angle in ((0, 0), (0.25, 45), (0.5, 90), (0.75, 45), (1.25, 45), (-0.25, 45)):
+            swung = spark_pose.bake(parsed, 8, {'turn': value})
+            want = (math.cos(math.radians(angle)), 1 + math.sin(math.radians(angle)), 0)
+            self.assertAlmostEqual(math.dist(self.corner(parsed, swung), want), 0, places=6)
+        self.assertEqual(spark_pose.blend_ranges(parsed), {'aim_angle': (0.0, 360.0), 'turn': (0.0, 1.0)})
+
+    def test_layers_replace_bones_and_lengths_follow_the_lead(self):
+        # A layer whose second child is a pose of its own takes over the bones that child moves; a blend of a
+        # long and a short animation runs for the heavier one.
+        slow = (0, 5, 10.0, {1: [parts((0, 1, 0), about_z(a * math.pi / 8)) for a in range(5)]})
+        parsed = spark_model.parse(flag(animations=[OFFSET, SPIN, RAISE, QUARTER, slow], nodes=[(1, 0, 1), (1, 0, 3), (3, 0, 2, 0, 1), (1, 0, 4), (2, 0, 1, 0.0, 1.0, 2, 0, 3)],
+                                        sequences=[('held', 2, 0.0), ('mixed', 4, 0.0)]))
+        held = spark_pose.bake(parsed, 2)   # the spin's only moving bone is taken over, so nothing moves: one pose
+        self.assertEqual((len(held.frames), held.looping), (1, False))
+        self.assertAlmostEqual(math.dist(self.corner(parsed, held), (0, 2, 0)), 0, places=6)
+        near, far = spark_pose.bake(parsed, 4, {'turn': 0.25}), spark_pose.bake(parsed, 4, {'turn': 0.75})
+        self.assertEqual((len(near.frames), near.rate, near.looping, len(far.frames), far.rate, far.looping), (3, 30.0, True, 5, 10.0, False))
+        self.assertIn('differ in length', near.notes[1])
+        # A tenth of a second in, the spin has wrapped round to its quarter turn and the slow turn is at a
+        # sixteenth; the blend stands three quarters of the way to the slow one.
+        angle = math.radians(90 * 0.25 + 22.5 * 0.75)
+        self.assertAlmostEqual(math.dist(self.corner(parsed, far, 1), (math.cos(angle), 1 + math.sin(angle), 0)), 0, places=6)
 
     def test_compressed_curves_are_sampled(self):
         curves = {0: [((), ())] * 5, 1: [((0.0,), ((0, 1, 0),)), ((), ()), ((), ()), ((0.0, 1 / 30), (about_z(0), about_z(math.pi / 2))), ((), ())]}
@@ -414,7 +468,7 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(([c[0] for c in rows[0][3]], rows[0][0]), ([(0.0, 0.0, 100.0), (100.0, 0.0, 100.0), (0.0, 100.0, 100.0)], 'collision'))
 
     def native_pose(self, parsed, chosen, signs, frame):
-        positions, _ = spark_pose.pose(parsed, parsed.animations[1], frame)
+        positions, _ = spark_pose.pose_parts(parsed, spark_pose.bake(parsed, 6, {'aim_angle': 90}).frames[frame])
         return [build_meshes.to_unreal(tuple(p[k] * signs[k] for k in range(3)), chosen) for p in positions]
 
     def test_skeletal_files_pose_as_spark_does(self):
@@ -422,7 +476,7 @@ class ModelTests(unittest.TestCase):
         for mirror, signs in ((False, (1, 1, 1)), (False, (-1, 1, 1)), (True, (1, 1, -1))):
             with self.subTest(mirror=mirror, signs=signs):
                 chosen = options(mirror=mirror)
-                built = spark_skeletal.build(parsed, chosen, signs, ['SPM0007'], [('spin', 1)])
+                built = spark_skeletal.build(parsed, chosen, signs, ['SPM0007'], [('spin', spark_pose.bake(parsed, 6, {'aim_angle': 90}))])
                 mesh, moves = spark_skeletal.psk(built), spark_skeletal.psa(built)
                 self.assertEqual([b[0] for b in built['bones']], ['SparkRoot', 'base', 'tip'])
                 self.assertEqual([(b[1], b[2]) for b in built['bones']], [(1, 0), (1, 0), (0, 1)])   # children, parent
@@ -432,7 +486,7 @@ class ModelTests(unittest.TestCase):
                                                                          'MATT0000': (88, 1), 'REFSKELT': (120, 3), 'RAWWEIGHTS': (12, 4)})
                 self.assertEqual({k: v[1:] for k, v in spark_skeletal.read_chunks(moves).items()}, {'ANIMHEAD': (0, 0), 'BONENAMES': (120, 3), 'ANIMINFO': (168, 1), 'ANIMKEYS': (32, 9)})
                 points, faces = spark_skeletal.engine_pose(mesh)
-                for got, want in zip(points, self.native_pose(parsed, chosen, signs, 0)):
+                for got, want in zip(points, [build_meshes.to_unreal(tuple(p[k] * signs[k] for k in range(3)), chosen) for p in parsed.positions]):
                     self.assertAlmostEqual(math.dist(got, want), 0, places=3)
                 # In Unreal axes a face's corners turn so that their cross product points out of it.
                 out = build_meshes.to_unreal(tuple(BACK[k] * signs[k] for k in range(3)), chosen)
@@ -445,8 +499,8 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<2f', mesh, spark_skeletal.read_chunks(mesh)['VTXW0000'][0] + 4), (0.0, 1.0))   # V as Spark stores it
         with self.assertRaisesRegex(ValueError, 'no bones'):
             spark_skeletal.build(spark_model.parse(model(WEDGE, WEDGE_TRIANGLES)), options(), (1, 1, 1), ['S'], [])
-        stretched = spark_model.parse(flag(animations=[OFFSET, (2, 1, 30.0, {0: [parts(scale=(2, 1, 1))]})]))
-        self.assertIn('scale', spark_skeletal.build(stretched, options(), (1, 1, 1), ['S'], [('spin', 1)])['notes'][0])
+        stretched = spark_model.parse(flag(animations=[OFFSET, (2, 1, 30.0, {0: [parts(scale=(2, 1, 1))]}), RAISE, QUARTER, UPRIGHT]))
+        self.assertIn('scale', spark_skeletal.build(stretched, options(), (1, 1, 1), ['S'], [('spin', spark_pose.bake(stretched, 1))])['notes'][0])
 
     def test_real_models(self):
         folder = os.environ.get('SPARK_TEST_MODELS')
@@ -465,16 +519,16 @@ class ModelTests(unittest.TestCase):
                 self.assertGreater(agree, len(parsed.triangles) * 0.9)  # stored winding is the visible side
                 self.assertIn('*MESH_NUMFACES %d' % len(rows), build_meshes.ase('P', build_meshes.build_mesh(rows, [0, 0, 0], pivot=[0, 0, 0]), ['S'] * len(parsed.materials)))
                 self.assertEqual(parsed.warnings, [])
-                whole = [(name, spark_pose.find_sequence(parsed, name)) for name, _, _ in parsed.sequences]
-                whole = [(name, found[1]) for name, found in whole if found][:2]
+                whole = [(name, spark_pose.bake(parsed, node, {name: (low + high) / 2 for name, (low, high) in spark_pose.blend_ranges(parsed).items()}))
+                         for name, node, _ in parsed.sequences[:3]]
                 if not whole:
                     continue
                 built = spark_skeletal.build(parsed, options(), (1, 1, 1), ['S'] * len(parsed.materials), whole)
                 mesh, moves = spark_skeletal.psk(built), spark_skeletal.psa(built)
-                for name, index in whole:
-                    frame = parsed.animations[index].frames // 2
+                for name, clip in whole:
+                    frame = len(clip.frames) // 2
                     posed, _ = spark_skeletal.engine_pose(mesh, moves, name, frame)
-                    want = [build_meshes.to_unreal(p, options()) for p in spark_pose.pose(parsed, parsed.animations[index], frame)[0]]
+                    want = [build_meshes.to_unreal(p, options()) for p in spark_pose.pose_parts(parsed, clip.frames[frame])[0]]
                     if not built['notes']:   # with no bone scale in play, the files pose exactly as Spark does
                         self.assertLess(max(math.dist(a, b) for a, b in zip(posed, want)), 0.05)
 
@@ -663,7 +717,7 @@ class PipelineTests(unittest.TestCase):
             manifest = json.loads((work / 'props-manifest.json').read_text())
             self.assertEqual([row['via'] for row in manifest], ['skeletal', 'skeletal', 'skeletal', 'converted', 'converted', 'skeletal', 'converted'])
             self.assertEqual([row.get('native_mesh') for row in manifest][:4], ['Room_ANM.A0000_flag', 'Room_ANM.A0001_flag_mpnp', 'Room_ANM.A0000_flag', 'Room_STM.Props.P0000_flag'])
-            self.assertTrue(any('blends several' in note for note in manifest[2]['notes']) and any("no animation 'nothing'" in note for note in manifest[3]['notes']))
+            self.assertTrue(any("'aim_angle' is held at 0" in note for note in manifest[2]['notes']) and any("no animation 'nothing'" in note for note in manifest[3]['notes']))
             self.assertEqual(('collision' in manifest[0], 'collision' in manifest[1], manifest[1]['collidable']), (True, False, False))
             skeletal = json.loads((work / 'skeletal-inventory.json').read_text())
             self.assertEqual([(m['name'], m['animation'], m['bones'], [q['name'] for q in m['sequences']], m['material_slots']) for m in skeletal],
@@ -695,12 +749,22 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("StaticMesh=StaticMesh'Room_STM.Props.P0000_flag'\n    DrawType=DT_StaticMesh\n    bHidden=False\n    bCollideActors=False\n    bBlockActors=False\n    bBlockPlayers=False", placed)
             self.assertEqual((work / 'preview.obj').read_text().count('\nf '), 12 + 7 * 2)
             report = pipeline.inspect(Path(directory) / 'map.level', [ns2])['models']
-            self.assertEqual((report[0]['bones'], report[0]['sequences'], report[0]['collisionSolids'], report[1]['animationModel']), (2, ['spin', 'aim', 'offset'], 1, 'models/props/flag.model'))
-            # Without skeletal meshes, an animated prop is a static mesh held in the animation's first frame.
-            summary, work = self.convert(directory, data, ns2Roots=[str(ns2)], animatedProps=False)
+            self.assertEqual((report[0]['bones'], report[0]['sequences'], report[0]['collisionSolids'], report[1]['animationModel']), (2, ['spin', 'aim', 'offset', 'turn', 'swing'], 1, 'models/props/flag.model'))
+            self.assertEqual(report[0]['blendParameters'], {'aim_angle': [0.0, 360.0], 'turn': [0.0, 1.0]})
+            # Blend parameters are chosen in the config, for every model or for one: here the layered sequence is
+            # baked with the flag fully raised, a metre up in every frame, while the borrowing model keeps 0.
+            summary, work = self.convert(directory, data, ns2Roots=[str(ns2)], blendParameters={'aim_angle': 0, 'Models/Props/flag.model': {'AIM_ANGLE': 360}})
+            files = [(work / f'assets/skeletal/A0000_flag.{kind}').read_bytes() for kind in ('psk', 'psa')]
+            self.assertAlmostEqual(math.dist(spark_skeletal.engine_pose(*files, 'aim', 1)[0][3], (0, 0, 300)), 0, places=3)
+            self.assertAlmostEqual(math.dist(spark_skeletal.engine_pose(*files, 'spin', 1)[0][3], (0, 0, 200)), 0, places=3)
+            self.assertTrue(any("'aim_angle' is held at 360" in note for note in json.loads((work / 'props-manifest.json').read_text())[2]['notes']))
+            # Without skeletal meshes, an animated prop is a static mesh held in the sequence's first frame; props
+            # whose poses are the same share a mesh, here everything that starts in the bind pose.
+            summary, work = self.convert(directory, data, ns2Roots=[str(ns2)], animatedProps=False, blendParameters={'models/props/flag.model': {'aim_angle': 360}})
             self.assertEqual((summary['propsAnimated'], summary['skeletalMeshes'], summary['animPackage'], (work / 'anim-job.json').exists()), (0, 0, None, False))
-            names = [m['name'] for m in json.loads((work / 'delivery-inventory.json').read_text())]
-            self.assertEqual(names[1:], ['P0000_flag_spin', 'P0001_flag_spin_mpnp', 'P0002_flag', 'P0003_skin_spin'])
+            held = json.loads((work / 'delivery-inventory.json').read_text())[1:]
+            self.assertEqual([m['name'] for m in held], ['P0000_flag', 'P0001_flag_mpnp', 'P0002_flag_aim', 'P0003_skin'])
+            self.assertEqual((held[0]['bounds'][1][2], held[2]['bounds'][1][2], held[2]['heldAnimation']), (100.0, 200.0, 'aim'))
             with self.assertRaisesRegex(ValueError, 'animPackage'):
                 self.convert(directory, data, ns2Roots=[str(ns2)], animPackage='Room_STM')
 

@@ -12,8 +12,10 @@ optionally uuPerMetre (100), meshSpan (4096), maxTriangles (3000), maxTexture
 skipMaterials (substrings of material paths to leave out), props (true:
 convert the .model files the level places), animatedProps (true: a
 prop_dynamic that names an animation becomes a skeletal mesh that plays it;
-false: a static mesh in that animation's first frame), animPackage (the
-animation package's name) and propMap (a JSON file of
+false: a static mesh in that animation's first frame), blendParameters
+({"name": value} for the blend parameters of blended sequences, with
+{"models/....model": {"name": value}} to set one model's; 0 when left
+out), animPackage (the animation package's name) and propMap (a JSON file of
 {"models/....model": "Package.Group.Mesh"}, which wins over conversion).
 
 Nothing here touches the game or the editor. The job files it writes are run
@@ -37,7 +39,7 @@ import spark_pose
 import spark_skeletal
 
 DEFAULTS = {'uuPerMetre': 100.0, 'meshSpan': 4096.0, 'maxTriangles': 3000, 'maxTexture': 1024, 'lights': True, 'lightGain': 16.0,
-            'mirror': False, 'flipWinding': False, 'recentre': True, 'props': True, 'animatedProps': True, 'flipSkeletalWinding': False, 'skipMaterials': [], 'ns2Roots': []}
+            'mirror': False, 'flipWinding': False, 'recentre': True, 'props': True, 'animatedProps': True, 'blendParameters': {}, 'flipSkeletalWinding': False, 'skipMaterials': [], 'ns2Roots': []}
 WORLD_LIMIT = 262144
 
 
@@ -71,6 +73,8 @@ def inspect(level_path, roots=(), options=None):
                     model = spark_model.load(file)
                     row.update(formatVersion=model.version, triangles=len(model.triangles), materials=model.materials, bones=len(model.bones),
                                sequences=[name for name, _, _ in model.sequences], collisionSolids=len(model.solids))
+                    if spark_pose.blend_ranges(model):
+                        row['blendParameters'] = {k: list(v) for k, v in spark_pose.blend_ranges(model).items()}
                     if model.animation_model:
                         row['animationModel'] = model.animation_model
                     if model.warnings:
@@ -205,24 +209,37 @@ def convert(config_path):
     def material_index(model):
         return {i: paths.index(m) for i, m in enumerate(model.materials)}
 
+    clips = {}
+
+    def clip_of(name, node):
+        """The sequence at a node of a model, played into keyframes once."""
+        if (name, node) not in clips:
+            chosen = {k.lower(): float(v) for k, v in options['blendParameters'].items() if not isinstance(v, dict)}
+            for key, values in options['blendParameters'].items():
+                if isinstance(values, dict) and key.replace('\\', '/').lower() == name.lower():
+                    chosen.update({k.lower(): float(v) for k, v in values.items()})
+            clips[(name, node)] = spark_pose.bake(models[name], node, chosen)
+        return clips[(name, node)]
+
     def convert_model(name, signs, animation):
         if name in model_errors:
             return {'reason': model_errors[name]}
         if name not in models:
             return {'reason': 'Prop conversion is off (props: false).'}
-        model, notes, sequence = models[name], [], None
+        model, notes, sequence, clip = models[name], [], None, None
         notes += model.warnings
         if animation:
             sequence = spark_pose.find_sequence(model, animation) if model.bones else None
             if sequence is None:
-                notes.append(f"The model has no animation '{animation}' that stands on its own; the prop is in its bind pose.")
-            elif sequence[2]:
-                notes.append(f"'{animation}' blends several animations in NS2; its first is used.")
+                notes.append(f"The model has no animation '{animation}'; the prop is in its bind pose.")
+            else:
+                clip = clip_of(name, sequence[1])
+                notes += clip.notes
         result = {'notes': notes}
-        if sequence and options['animatedProps'] and model.animations[sequence[1]].frames > 1:
+        if clip and options['animatedProps'] and len(clip.frames) > 1:
             key = (name, signs)
             wanted = skeletal.setdefault(key, {'sequences': {}, 'name': f'A{len(skeletal):04d}_{leaf(name)}{suffix(signs)}'})
-            wanted['sequences'].setdefault(sequence[0], sequence[1])
+            wanted['sequences'].setdefault(sequence[0], clip)
             try:   # proves the model fits a PSK before anything is placed; the files are written once every prop is known
                 if 'checked' not in wanted:
                     spark_skeletal.build(model, options, signs, [materials[i]['name'] for i in material_index(model).values()], [])
@@ -234,10 +251,8 @@ def convert(config_path):
                 played = re.sub('[^A-Za-z0-9_]', '_', sequence[0])[:60]
                 rows_key = ('skeletal', f"{anim_package}.{wanted['name']}", played)
                 if rows_key not in preview_rows:
-                    positions, _ = spark_pose.pose(model, model.animations[sequence[1]], 0)
-                    preview_rows[rows_key] = build_meshes.model_rows(model, options, material_index(model), signs, positions)[0]
-                result.update(mesh=f"{anim_package}.{wanted['name']}", skeletal=True, sequence=played,
-                              looping=bool(model.animations[sequence[1]].flags & spark_pose.LOOPING))
+                    preview_rows[rows_key] = build_meshes.model_rows(model, options, material_index(model), signs, spark_pose.pose_parts(model, clip.frames[0])[0])[0]
+                result.update(mesh=f"{anim_package}.{wanted['name']}", skeletal=True, sequence=played, looping=clip.looping)
                 if model.solids:
                     if key not in collision_meshes:
                         if name not in bind_worlds:
@@ -248,18 +263,21 @@ def convert(config_path):
                         result['collision'] = collision_meshes[key]
                         notes.append('Collision is a hidden static mesh of the model\'s solids in the bind pose; it does not follow the animation.')
                 return result
-        key = (name, signs, sequence[1] if sequence else None)   # by animation: two sequences may play the same one
+        held = tuple(clip.frames[0]) if clip else None
+        if held == tuple(bone.parts for bone in model.bones):
+            held = None
+        key = (name, signs, held)   # by the pose itself: sequences that start alike share a mesh
         if key not in prop_meshes:
-            positions = spark_pose.pose(model, model.animations[sequence[1]], 0)[0] if sequence else None
+            positions = spark_pose.pose_parts(model, held)[0] if held else None
             part, dropped = build_meshes.model_rows(model, options, material_index(model), signs, positions)
             if not part:
                 model_errors[name] = 'The model has no triangles.'
                 return {'reason': model_errors[name]}
-            held = '_' + re.sub('[^A-Za-z0-9_]', '_', sequence[0])[:16] if sequence else ''
-            prop_meshes[key] = add_static(name, signs, f'P{len(prop_meshes):04d}_{leaf(name)}{held}{suffix(signs)}', 'Props', part,
-                                          {'skinned': bool(model.bones), 'heldAnimation': sequence[0] if sequence else None, 'trianglesDropped': dropped})
-        if sequence:
-            notes.append(f"Static mesh held in the first frame of '{sequence[0]}'." if model.animations[sequence[1]].frames > 1 else f"'{sequence[0]}' is a single pose; the prop is a static mesh in it.")
+            tag = '_' + re.sub('[^A-Za-z0-9_]', '_', sequence[0])[:16] if held else ''
+            prop_meshes[key] = add_static(name, signs, f'P{len(prop_meshes):04d}_{leaf(name)}{tag}{suffix(signs)}', 'Props', part,
+                                          {'skinned': bool(model.bones), 'heldAnimation': sequence[0] if held else None, 'trianglesDropped': dropped})
+        if clip:
+            notes.append(f"Static mesh held in the first frame of '{sequence[0]}'." if len(clip.frames) > 1 else f"'{sequence[0]}' is a single pose; the prop is a static mesh in it.")
         elif model.animations and not animation:
             notes.append('The prop names no animation; it is in its bind pose.')
         result['mesh'] = prop_meshes[key]
@@ -279,7 +297,7 @@ def convert(config_path):
     skeletal_report = []
     for (name, signs), wanted in skeletal.items():
         model = models[name]
-        sequences = [(re.sub('[^A-Za-z0-9_]', '_', sequence)[:60], index) for sequence, index in wanted['sequences'].items()]
+        sequences = [(re.sub('[^A-Za-z0-9_]', '_', sequence)[:60], clip) for sequence, clip in wanted['sequences'].items()]
         built = spark_skeletal.build(model, options, signs, [materials[i]['name'] for i in material_index(model).values()], sequences)
         mesh_file, anim_file = assets / 'skeletal' / (wanted['name'] + '.psk'), assets / 'skeletal' / (wanted['name'] + '.psa')
         mesh_file.write_bytes(spark_skeletal.psk(built))
@@ -370,7 +388,7 @@ def convert(config_path):
                'geometry': geometry_report, 'warnings': level.warnings,
                'limitations': ['Level geometry is static meshes in an empty subtractive room: no BSP, zones, portals or lightmaps from the source.',
                                'Texture coordinates follow a reverse-engineered projection; check alignment in the editor.',
-                               'Animated props play one sequence from the start of the level; NS2 blends, layers, relative animations and bone scale are not carried.',
+                               'Animated props play one sequence from the start of the level. A blended sequence is played at fixed blend parameter values (blendParameters); bone scale is not carried.',
                                'Animated props need the native worker built from this version to link each mesh to its animations (see README).',
                                'NS2 gameplay entities are notes in gameplay-hints.json; SvM spawns and objectives are laid out by hand.',
                                'Static mesh collision must be checked in game.']}
