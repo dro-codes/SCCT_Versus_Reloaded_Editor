@@ -3,18 +3,24 @@
 Lights become Engine.Light actors with the properties the level-spec compiler
 writes (LightRadius = range / 25, EchelonRange, LightBrightness, LightHue,
 LightSaturation with 255 as white, LE_Spotlight for spots). Props are
-.model files, a format nobody has published a reader for: they are listed
-with their transforms in props-manifest.json and placed only when a prop map
-names an SCCT mesh for the model. Everything else NS2 plays with (tech
+.model files: each model found under the NS2 folders is converted to a
+static mesh once and placed wherever the level uses it; a prop map can name
+a stock SCCT mesh for a model instead. Every prop is listed with its
+transform in props-manifest.json, placed or not. Everything else NS2 plays with (tech
 points, resource points, spawns, locations, doors, ladders) has no SvM
 equivalent and goes to gameplay-hints.json in Unreal coordinates, for the
 person or agent who lays out spawns and objectives.
 
 Angles. A Spark Angle property holds roll, pitch, yaw in radians; the
 orientation is yaw about Y, then pitch about X, then roll about Z, with +Z
-forward and positive pitch looking down. That order is the engine's usual
-one but is not confirmed for every entity; lights and mapped props are worth
-a look in the editor.
+forward and positive pitch looking down (NS2's own Lua takes yaw as
+atan2(x, z) and pitch as -asin(y) of the forward vector). The component
+order comes from the community format notes, and no pitched or rolled prop
+has been seen in the editor yet; those are worth a look.
+
+A prop_dynamic that names an animation becomes an SBase.SAnimatedMesh on a
+skeletal mesh, playing that sequence from the start of the level; its
+collision, when the model has solids, is a hidden static mesh beside it.
 """
 import colorsys
 import math
@@ -115,30 +121,96 @@ def _angles(entity):
     return (0.0, 0.0, 0.0)
 
 
-def props(level, options, offset, prop_map):
-    """(T3D actor rows for mapped models, manifest rows for every prop)."""
-    actors, manifest = [], []
+def props(level, options, offset, prop_map, convert=None):
+    """(T3D actor rows for placed props, manifest rows for every prop).
+
+    prop_map names an SCCT mesh for a model path and wins. Otherwise
+    convert(model path, signs, animation) returns what stands for that model
+    mirrored by signs (the signs of the prop's scale, in Spark axes) and
+    playing that animation: {'mesh'} for a static mesh, {'mesh',
+    'skeletal': True, 'sequence', 'looping'} for an animated one, with
+    'collision' (a hidden static mesh to collide with) and 'notes' as extras,
+    or {'reason'} when there is nothing to place."""
+    actors, manifest, placed = [], [], 0
     for entity in level.entities:
         if entity.class_name not in PROP_CLASSES:
             continue
         model = entity.text('model').replace('\\', '/')
         scale = entity.vector('scale', (1.0, 1.0, 1.0))
         angles = _angles(entity)
+        animation = entity.text('animation') if entity.class_name == 'prop_dynamic' else ''
+        collidable = entity.get('collidable') is None or bool(entity.number('collidable', 1.0))
         row = {'class': entity.class_name, 'model': model, 'at': place(entity, options, offset), 'sparkAngles': angles, 'scale': scale}
+        if animation:
+            row['animation'] = animation
+        if not collidable:
+            row['collidable'] = False
         target = prop_map.get(model) or prop_map.get(model.lower())
+        found, factor = None, 1.0
         if target:
-            mesh = target if isinstance(target, str) else target['mesh']
+            found = {'mesh': target if isinstance(target, str) else target['mesh']}
             factor = 1.0 if isinstance(target, str) else float(target.get('scale', 1.0))
+            row['via'] = 'propMap'
+        elif not model:
+            row['reason'] = 'The prop names no model.'
+        elif convert is not None:
+            found = convert(model, tuple(-1 if s < 0 else 1 for s in scale), animation)
+            if found.get('mesh'):
+                row['via'] = 'skeletal' if found.get('skeletal') else 'converted'
+            else:
+                row['reason'], found = found['reason'], None
+        if found:
             pitch, yaw, roll = prop_rotator(angles, options.get('mirror', False))
-            name = f'SparkProp_{len(actors):04d}'
+            name = f'SparkProp_{placed:04d}'
+            placed += 1
             properties = {'Location': dict(zip('XYZ', (str(v) for v in row['at']))),
                           'Rotation': {'Pitch': str(pitch), 'Yaw': str(yaw), 'Roll': str(roll)}, 'DrawScale': '1',
-                          'DrawScale3D': {'X': str(abs(scale[0]) * factor), 'Y': str(abs(scale[2]) * factor), 'Z': str(abs(scale[1]) * factor)},
-                          'StaticMesh': "StaticMesh'" + mesh + "'", 'DrawType': 'DT_StaticMesh'}
-            actors.append({'id': name, 'class': 'Engine.StaticMeshActor', 'properties': properties})
-            row.update(actor='MyLevel.' + name, native_mesh=mesh, native_properties=properties)
+                          'DrawScale3D': {'X': str(abs(scale[0]) * factor), 'Y': str(abs(scale[2]) * factor), 'Z': str(abs(scale[1]) * factor)}}
+            notes = list(found.get('notes', ()))
+            if found.get('skeletal'):
+                own = dict(properties, Mesh="SkeletalMesh'" + found['mesh'] + "'", DrawType='DT_Mesh', bHidden='False',
+                           Animations=[found['sequence']], LoopStatus_0forInfinite=['0' if found['looping'] else '1'], bAutoStart='True')
+                actors.append({'id': name, 'class': 'SBase.SAnimatedMesh', 'properties': own})
+                row.update(sequence=found['sequence'], looping=found['looping'])
+            else:
+                own = dict(properties, StaticMesh="StaticMesh'" + found['mesh'] + "'", DrawType='DT_StaticMesh', bHidden='False')
+                if not collidable:
+                    own.update(bCollideActors='False', bBlockActors='False', bBlockPlayers='False')
+                actors.append({'id': name, 'class': 'Engine.StaticMeshActor', 'properties': own})
+            row.update(actor='MyLevel.' + name, native_mesh=found['mesh'], native_properties=own)
+            if found.get('collision') and collidable:
+                solid = dict(properties, StaticMesh="StaticMesh'" + found['collision'] + "'", DrawType='DT_StaticMesh', bHidden='True')
+                actors.append({'id': name + '_Collision', 'class': 'Engine.StaticMeshActor', 'properties': solid})
+                row['collision'] = {'actor': 'MyLevel.' + name + '_Collision', 'native_mesh': found['collision'], 'native_properties': solid}
+            if row['via'] == 'propMap' and any(s < 0 for s in scale):
+                notes.append('The prop is mirrored (negative scale); a mapped stock mesh is placed unmirrored.')
+            if notes:
+                row['notes'] = notes
         manifest.append(row)
     return actors, manifest
+
+
+def rotator_matrix(pitch, yaw, roll):
+    """Unreal's rotation matrix for a rotator in 65536-a-turn units, as rows."""
+    p, y, r = (v * math.pi / 32768 for v in (pitch, yaw, roll))
+    cp, sp, cy, sy, cr, sr = math.cos(p), math.sin(p), math.cos(y), math.sin(y), math.cos(r), math.sin(r)
+    return [[cp * cy, sr * sp * cy - cr * sy, -cr * sp * cy - sr * sy], [cp * sy, sr * sp * sy + cr * cy, sr * cy - cr * sp * sy], [sp, -sr * cp, cr * cp]]
+
+
+def transform_rows(rows, properties, offset):
+    """A mesh's rows where an actor with these properties puts them, less the
+    map offset (the preview adds it back with the level's)."""
+    m = rotator_matrix(*(float(properties['Rotation'][k]) for k in ('Pitch', 'Yaw', 'Roll')))
+    scale = [float(properties['DrawScale3D'][k]) for k in 'XYZ']
+    at = [float(properties['Location'][k]) - offset[i] for i, k in enumerate('XYZ')]
+    out = []
+    for kind, material, smoothing, corners in rows:
+        moved = []
+        for position, uv in corners:
+            local = [position[k] * scale[k] for k in range(3)]
+            moved.append((tuple(at[i] + sum(m[i][k] * local[k] for k in range(3)) for i in range(3)), uv))
+        out.append((kind, material, smoothing, moved))
+    return out
 
 
 def hints(level, options, offset):

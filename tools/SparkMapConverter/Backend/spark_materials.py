@@ -2,7 +2,9 @@
 
 A .material file is a short text file of key = "value" lines: the shader and
 its maps (albedoMap, normalMap, specularMap, emissiveMap, opacityMap), as
-paths relative to the game's ns2 folder (or a mod's output folder). Only the
+paths relative to the game's ns2 folder (or a mod's output folder). The
+earliest builds wrote XML instead (<map type="texture" value="..."/>), which
+is read into the same keys. Only the
 colour, opacity and emissive maps have an SCCT counterpart; normal and
 specular maps are listed in the report and not used.
 
@@ -23,9 +25,18 @@ ALPHA_SHADER_HINTS = ('alpha', 'decal', 'glass', 'translucent', 'transparent', '
 TRANSLUCENT_HINTS = ('glass', 'translucent', 'transparent')
 
 
+XML_MAPS = {'texture': 'albedoMap', 'diffuse': 'albedoMap', 'bump': 'normalMap', 'normal': 'normalMap', 'specular': 'specularMap',
+            'emissive': 'emissiveMap', 'opacity': 'opacityMap'}
+
+
 def parse_material(text):
     """key -> value for the quoted and bare assignments in a .material file."""
     found = {}
+    if text.lstrip().startswith('<'):
+        for kind, value in re.findall(r'<map\s+type="([^"]*)"\s+value="([^"]*)"', text):
+            if kind.lower() in XML_MAPS:
+                found.setdefault(XML_MAPS[kind.lower()], value)
+        return found
     for key, quoted, bare in re.findall(r'^\s*([A-Za-z_]\w*)\s*=\s*(?:"([^"]*)"|([^\s,{}"]+))', text, re.M):
         found.setdefault(key, quoted if quoted else bare)
     return found
