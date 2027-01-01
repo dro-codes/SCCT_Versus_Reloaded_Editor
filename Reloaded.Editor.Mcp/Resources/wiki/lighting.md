@@ -160,6 +160,19 @@ To give a light a corona:
 - **Modify Selected Lights** (`Tools` → `Modify Selected Lights`): adds to or multiplies the selected lights' brightness, saturation or radius.
 - **Duplicate Selected Lights as In-Game Lights** (`Tools` → `Duplicate Selected Lights as In-Game Lights`): duplicates the lights as In-Game Lights, applying the same add or multiply adjustments.
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| Static and in-game light from separate `Light`s | **S** lights for the baked look, **G** lights for the players and gameplay actors, few **SG** | 6/7 | 13/16 |
+| Echelon lights in the map (`Light` and `STriggerLight`) | 1-8, never more than 8 | 6/7 | 15/16 |
+
+- There is usually about one **G** light for every three or four static ones.
+- `EchelonRange`, where it is set, is 300-2000 uu on most Echelon lights: 16 of 20 in the 3v3 maps, 49 of 56 in the 2v2 maps. The longest is 3700.
+- Light count, `LightBrightness` and `LightRadius` have no common value: maps use from 159 to 1643 lights.
+
 ## How the MCP tools apply this
 
 `environment` with `lights[{id, preset: ceiling|spot|sun|echelon-spot, in|at, radius, brightness, hue, saturation, corona, cone}]` (spec `environment.lights`; `defaults.lights:"rooms"` puts a ceiling light in each room):

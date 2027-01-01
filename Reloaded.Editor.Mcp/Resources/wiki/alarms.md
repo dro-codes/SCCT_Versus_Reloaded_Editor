@@ -85,6 +85,22 @@ To create a `Volume`:
 
 Tip: `O` toggles volume visibility in the editor.
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| `Duration` of an alarm that locks objectives | 10-20 s | 5/5 | 13/13 |
+| One `Duration` for all of a map's locking alarms | yes | 5/5 | 13/13 |
+| `MessagePriority` of a locking alarm | left at the class default | 4/5 | 12/13 |
+| `SCamera` `DetectionDelay` | `0.0` | 2/2 | 7/7 |
+| `SVolumetricSensor` `DetectionDelay` | `0.0` | 1/1 | 7/7 |
+
+- **3v3 maps never have more detectors than their 2v2 map** (lasers, cameras and motion sensors together). Four of the seven have fewer: Fact 26 against 34, Muse 0 against 6, Orph 68 against 73, Pola 0 against 14.
+- An unset `MessagePriority` is the class default. Do not read it as `0`.
+- Detector counts, laser lengths and camera patrols have no common value.
+
 ## How the MCP tools apply this
 
 `security` (spec `security`, built by `level_build`) writes:

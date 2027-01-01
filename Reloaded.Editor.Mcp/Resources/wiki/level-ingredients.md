@@ -150,6 +150,20 @@ Most maps use these for atmosphere, but each is a usable mechanic, with no base-
 - **`SVitre`** — breaking glass opens a shot or a listening line at a noise cost; set `bSeeThroughInMotionVision` so Motion Tracking reads through it.
 - **`SBallTrap`** — an event-armed projectile gauntlet (e.g. frag grenades): hacking the wrong panel, or a Mercenary flipping a switch, turns a corridor into a timed hazard a Spy must out-run.
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| `SAmmoStock` count | 2-4 | 6/7 | 14/16 |
+| `SInfirmary` count | 2-4 | 7/7 | 15/16 |
+| Ammo boxes against medkits | equal, or one apart | 7/7 | 15/16 |
+| `SCamNetwork` count | 2-7, in one closed loop | 7/7 | 16/16 |
+| `CamName` | set on every camera | 7/7 | 16/16 |
+
+- **3v3 needs no extra supplies or cameras.** All seven `T` maps keep their `E` map's cameras in place. Six keep the same ammo boxes and medkits; Club has one fewer of each.
+
 ## How the MCP tools apply this
 
 **CamNet** (`security` `camnet[{id, camName, at, first, constraints}]`, spec `security.camnet`):

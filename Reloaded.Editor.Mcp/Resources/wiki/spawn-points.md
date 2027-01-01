@@ -34,6 +34,26 @@ The STriggerPlayerStart property sheet is image-only on the wiki.
 - `scct://wiki/game-modes` (sector maps and Deathmatch)
 - `scct://wiki/zones-and-volumes` (give spawn areas a `ZoneInfo` `LocationName`)
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| Spy starts on when the match begins | 3 or 4 (3 is the more common) | 7/7 | 16/16 |
+| Merc starts on when the match begins | 4 | 6/7 | 13/16 |
+| Extra Deathmatch starts | **12** `PlayerStart`s with `TeamNumber` 1 and `bMercDeathmatchStart` `True` | 7/7 | 13/16 |
+| Spacing of those Deathmatch starts | at least 320 uu between any two, spread over the whole map | 7/7 | 13/13 |
+| Spy start to the nearest objective | at least 768 uu (median about 2000) | 7/7 | 16/16 |
+| Spy start to the nearest merc start | at least 760 uu (median about 2270) | 7/7 | 16/16 |
+| Objective to the nearest merc start, outside sector maps | at most 4096 uu | 6/6 | 10/13 |
+| Spy starts grouped | the closest two are 140-290 uu apart | 7/7 | 15/16 |
+| `STriggerPlayerStart` that opens later | `bEnabled` `False`; its `Tag` event turns it on | 5/6 | 7/8 |
+
+- **3v3 needs no extra starts.** All seven `T` maps keep the positions of their `E` map's `PlayerStart`s exactly.
+- `bMercDeathmatchStart` is set only on `PlayerStart`, never on `STriggerPlayerStart`. The wiki does not describe it: its name says Deathmatch, and every map keeps these 12 apart from the merc team's normal starts.
+- Merc spacing has no common value: some maps group the mercs, others put each one in a different room.
+
 ## How the MCP tools apply this
 
 Placement:

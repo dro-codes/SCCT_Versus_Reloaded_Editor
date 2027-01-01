@@ -54,6 +54,19 @@ You will probably never need this actor. It behaves much like `SZoneTips`.
 
 The property sheet is image-only.
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| `SZoneTips` count | 9-19 | 7/7 | 10/10 |
+| `SHelpPath` count | one per tip, plus one | 7/7 | 10/10 |
+| `SZoneTips` `CollisionRadius` | 100-250 | 7/7 | 10/10 |
+
+- **The whole route is one mesh.** One `SHelpPath` shows a single static mesh of the full path (`help_path_CLU`), and each tip gets a small marker mesh (`help_path_INFO`).
+- All seven 3v3 maps have a tutorial. Six of the 16 2v2 maps do not.
+
 ## How the MCP tools apply this
 
 `environment` with `tutorials[{id, class, at, mesh?, properties}]` (spec `environment.tutorials`) places generic actors. `class` defaults to `SZoneTips`; set `SHelpPath` or `SEndZoneTip` explicitly.

@@ -6,6 +6,7 @@ These digests are curated, faithful copies of the SCCT Versus Reloaded Editor wi
 - Class, property and enum names are verbatim, including the wiki's spellings (`TriggerMethode`, `strenght`, `bInitialyOn`).
 - Every rule, number and gotcha is kept.
 - Values the wiki shows only in screenshots are marked "image-only".
+- Sections headed **Measured standards**, and the `map-variants` page, are not from the wiki. They hold values most shipped 2v2 (`E`) and 3v3 (`T`) maps share, where the wiki gives none.
 - Each page ends with **How the MCP tools apply this**: which tools write those actors and which `map_validate` rules check them.
 
 The full rule list, with severities, is `scct://rules`.
@@ -38,7 +39,8 @@ The full rule list, with severities, is `scct://rules`.
 | `animated-meshes` | `SAnimatedMesh` (reuse existing animations only) |
 | `fish` | `SFish`, `SFish_Big`, `SFish_Follow` (needs a `bPilote=True` `Pilot`) |
 | `map-tutorials` | `SHelpPath`, `SZoneTips`, `SEndZoneTip` (Visit a Map) |
-| `map-packaging` | File name (4 letters + `D`), unique package base names, release file list, keep the MapsEd file |
+| `map-packaging` | File name (4 letters + `D`; `E` 2v2, `T`/`TC` 3v3), unique package base names, release file list, keep the MapsEd file |
+| `map-variants` | Not a wiki page. 2v2 (`E`) against 3v3 (`T`/`TC`): what changes, how large finished maps are, and where the measured standards are |
 
 ## Minimum viable Versus map checklist
 
