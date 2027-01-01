@@ -77,6 +77,19 @@ A modified `ZoneInfo` that automatically detects intruding Spies entering the zo
 |---|---|
 | `bDetectIntruders` | If `True`, the zone detects Spies entering it and sends a trigger for an alarm. |
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| `ZoneInfo` with a `LocationName` | at least 90% of the map's zones | 7/7 | 15/16 |
+| `ZoneInfo` count | 30 or more (median 42 in T, 44 in E) | 6/7 | 14/16 |
+| Zones where spies start | named | 7/7 | 16/16 |
+| Their name | `Spy Spawn` | 5/7 | 11/16 |
+| Zones where mercs start | named, often after the room itself | 7/7 | 15/16 |
+| `BlockingVolume` | at least 5 in the map | 7/7 | 13/16 |
+
 ## How the MCP tools apply this
 
 Zones (spec `zones[{id, locationName, spaces}]`):

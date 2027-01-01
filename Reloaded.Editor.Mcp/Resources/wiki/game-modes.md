@@ -132,6 +132,29 @@ Deathmatch has **no objective actors** and is simple to set up.
 - `Description` / `DescriptionDEF`: mission text for Spies and Mercenaries.
 - `GameMode`: use `GM_DeathMatch`.
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| Modes | Story, Disk Hunt and Deathmatch all present, each `SMission` with `Description` and `DescriptionDEF` | 7/7 | 16/16 |
+| Story objectives, outside sector maps | 5-8. 2v2 maps mostly have 5 or 6 (12/13) | 6/6 | 13/13 |
+| Story `MinimumObjectives`, outside sector maps | 3 (4 in the rest) | 4/6 | 11/13 |
+| Story `bChained`, outside sector maps | written as `False` | 6/6 | 13/13 |
+| Triggers per `SObjective` | one computer or one flag | 7/7 | 15/16 |
+| Bombs per `SObjective`, outside sector maps | 5 or 6 `SBombTargetObjectiveTrigger`s in one `SObjective` | 3/3 | 4/4 |
+| Bomb `CaptureTime` | 15-25 s (25 is the most common) | 4/4 | 7/7 |
+| `SFlag` `ResetTime` | 10-20 s | 4/5 | 7/9 |
+| `SFlag` `DropZone` entries | 1 or 2 | 5/5 | 9/9 |
+| `AtResetEvent` | set on both the Disk Hunt and the Deathmatch `SMission` | 6/7 | 13/16 |
+| `AtResetEvent` on the Story `SMission` | never set | 7/7 | 16/16 |
+| `SDisk` count | 20-30 (30 in 5 of the 7 3v3 maps) | 6/7 | 13/16 |
+
+- **Gotcha: `bChained` is `True` unless you write `False`.** Every map with all objectives open at once writes `False`. All four sector maps leave it unset on the overall Story `SMission` and write `False` on each sector. The `gameplay` tool always writes it.
+- **3v3:** five of the seven `T` maps add objectives to their `E` map. All five add a computer, and `MinimumObjectives` stays the same. Update the objective count in the mission text.
+- `DominationCaptureTime` has no common value: 15, 10, 5 and the class default are all used.
+
 ## How the MCP tools apply this
 
 The `gameplay` tool and the `gameplay` section of a `scct.level-spec` (built with `level_build`) write all of this with the wiki defaults:

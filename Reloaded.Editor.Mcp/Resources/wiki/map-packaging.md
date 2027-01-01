@@ -52,6 +52,19 @@ A release archive contains:
 > - Back up your `MapsEd` file, or include it in the release archive.
 > - Losing the `Maps` file is not a problem: the `MapsEd` file can easily generate a new one in the editor.
 
+## Suffixes for 2v2 and 3v3 maps
+
+Not on the wiki, which names only `D`. These are the suffixes the shipped maps use:
+
+| Suffix | Version | Example |
+|---|---|---|
+| `D` | Default | `AquaD` |
+| `E` | 2v2 | `AquaE` |
+| `T` or `TC` | 3v3 | `AquaT` |
+
+- Each 3v3 map is a copy of its 2v2 map with a few changes. See `scct://wiki/map-variants`.
+- A `TC` name has six letters, so `release.naming-convention` notes it. That note is information only.
+
 ## How the MCP tools apply this
 
 `map_file action:"save_as"` names new maps by the convention:

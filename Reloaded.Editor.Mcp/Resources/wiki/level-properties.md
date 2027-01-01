@@ -56,6 +56,19 @@ Tip: the UnrealEd viewport can switch to Motion Tracking Vision, so you can prev
 
 - `GEActivationMask`: which GE mask is active when the level begins. GEs with no ID are always enabled. See `scct://wiki/geometric-events`.
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| `SnapshotCamera` `TargetDistance` | 8000-12000, with `Position` `Z` the same number | 7/7 | 8/10 |
+| `SnapshotCamera` `FOV` | `45.0` | 7/7 | 10/10 |
+| `MapFloors` entries | 1-3 | 7/7 | 10/10 |
+| `RecommendedNumPlayers` | `4` | 5/7 | 15/16 |
+
+- `RecommendedNumPlayers` is a `LevelInfo` property the wiki does not describe, and its effect in game is not confirmed. Two 3v3 maps, Aqua and Fact, set it to `6`; the other five keep the 2v2 value.
+
 ## How the MCP tools apply this
 
 - `map_settings` with `level` (the spec's `level` section: `song`, `deathPawnHeight`, `motionTracking: standard|enhanced`, `events[{event, sendAtTime}]`, `geActivationMask`) writes these through the bridge op `settings.edit`.

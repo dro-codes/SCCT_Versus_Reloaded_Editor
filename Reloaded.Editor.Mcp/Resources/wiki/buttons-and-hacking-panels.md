@@ -27,6 +27,14 @@ The **`SInterrupteur`** actor (French for "switch") is used for **every button a
 
 Elevator switches: set `TriggerMethode` to `TriggerToggle`, and set initial usability by the lift's starting floor. See `scct://wiki/elevators`.
 
+## Measured standards (2v2 and 3v3 maps)
+
+Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` = 3v3, `E` = 2v2. Counts are the maps that follow it out of the maps that use it.
+
+| Aspect | Common value | T | E |
+|---|---|---|---|
+| `iHackingTime` used most in the map, panels only | 2-5 s (3, 4 and 5 are the usual values) | 5/5 | 12/13 |
+
 ## How the MCP tools apply this
 
 `mechanisms` with `buttons[{id, kind: button|panel, at, targets, hackTime, usableBy}]`, or a door's `trigger:{kind: "button"|"panel"}`, creates an `SInterrupteur` with the wiki defaults:
