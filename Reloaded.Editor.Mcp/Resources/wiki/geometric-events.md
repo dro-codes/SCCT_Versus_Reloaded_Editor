@@ -58,6 +58,13 @@ The "minimum sizes" diagram is image-only.
 |---|---|
 | **88-128 units** | Fence height that allows the "fence jump" move. **Recommended: 96 units.** |
 
+### Vent mouths
+
+Not on the wiki: measured in `RiveE`, `AquaE` and `MuseD` (`scct://wiki/vents`).
+- The usual vent lip is 208-256 above the floor, with its own ledge event.
+- A lip above 320 usually has a lower ledge in front, which leaves a last pull of about 224.
+- A raised mouth with no ledge event at its lip is an exit only.
+
 ## Hand-over-hand
 
 Lets the Spy hang from horizontal pipes and move along them. Add it in GE Mode with `Shift + H` + left-click on the edge.

@@ -54,6 +54,7 @@ How to read the counts:
 | Strategic Map camera, `RecommendedNumPlayers` | `level-properties` |
 | Tutorial path and tips | `map-tutorials` |
 | File suffixes | `map-packaging` |
+| Vents: size, texture scale, mouths, light, placement (three 2v2 maps) | `vents` |
 
 ## No common value
 

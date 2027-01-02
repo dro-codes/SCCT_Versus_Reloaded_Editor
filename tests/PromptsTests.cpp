@@ -87,10 +87,14 @@ void EmbeddedResources()
         Check(text.find("](https://github.com/user-attachments") == std::string::npos && text.find("<img") == std::string::npos, slug + " copies no wiki images");
         CheckToolNames("wiki/" + slug + ".md", text);
     }
-    // Measured from the shipped maps: no wiki page stands behind it, and it says so.
-    const auto* variants = File("wiki/map-variants.md");
-    Check(variants && Text(*variants).find("\nSource: measured from the shipped maps, not from the wiki") != std::string::npos, "map-variants is embedded and says it is not from the wiki");
-    CheckToolNames("wiki/map-variants.md", Text(*variants));
+    // Measured from the shipped maps: no wiki page stands behind them, and they say so.
+    for (const std::string slug : {"map-variants", "vents"})
+    {
+        const auto* file = File("wiki/" + slug + ".md");
+        Check(file && Text(*file).find("\nSource: measured from the shipped maps, not from the wiki") != std::string::npos, slug + " is embedded and says it is not from the wiki");
+        Check(Text(*file).find("\n## How the MCP tools apply this\n") != std::string::npos, slug + " says how the MCP tools apply it");
+        CheckToolNames("wiki/" + slug + ".md", Text(*file));
+    }
     Check(File("wiki/index.md") && Text(*File("wiki/index.md")).find("Minimum viable Versus map checklist") != std::string::npos, "the index has the checklist");
     CheckToolNames("wiki/index.md", Text(*File("wiki/index.md")));
     for (const char* name : {"map-changes", "map-authoring", "stages", "smagic-event", "build-plan"})
