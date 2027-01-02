@@ -470,7 +470,7 @@ Arguments of the ops made for the MCP server (the others take the shapes
 | URI | What |
 | --- | --- |
 | `scct://wiki/index` | Start here: the page map, the minimum viable Versus map checklist and which tool adds what. |
-| `scct://wiki/{page}` | One digest per wiki page, with class and property names exactly as the wiki writes them: `home`, `spawn-points`, `game-modes`, `map-settings`, `level-properties`, `vision-mode-properties`, `geometric-events`, `events`, `alarms`, `movers`, `elevators`, `lighting`, `material-classes`, `static-meshes`, `sound-actors`, `sound-browser`, `gameplay-objects`, `buttons-and-hacking-panels`, `level-ingredients`, `zones-and-volumes`, `softbody-actors`, `animated-meshes`, `fish`, `map-tutorials`, `map-packaging`. `map-variants` is not a wiki page: it compares the shipped 2v2 (`E`) and 3v3 (`T`) maps. |
+| `scct://wiki/{page}` | One digest per wiki page, with class and property names exactly as the wiki writes them: `home`, `spawn-points`, `game-modes`, `map-settings`, `level-properties`, `vision-mode-properties`, `geometric-events`, `events`, `alarms`, `movers`, `elevators`, `lighting`, `material-classes`, `static-meshes`, `sound-actors`, `sound-browser`, `gameplay-objects`, `buttons-and-hacking-panels`, `level-ingredients`, `zones-and-volumes`, `softbody-actors`, `animated-meshes`, `fish`, `map-tutorials`, `map-packaging`. `map-variants` and `vents` are not wiki pages: the first compares the shipped 2v2 (`E`) and 3v3 (`T`) maps, the second measures the vents of three of them. |
 | `scct://rules` | Every validation rule with its draft and release severity, its wiki page and what it checks, generated from the checks themselves. |
 | `scct://schema/{name}` | JSON Schemas: `level-spec`, `map-changes`, `map-authoring`, `stages`, `smagic-event`, `build-plan`. |
 | `scct://docs/{name}` | `tools` (the agent's guide and the conventions every tool shares), `tool-reference` (every tool field and the wiki defaults), `ops` (the bridge ops, their policies and arguments), `map-authoring` and `map-design` (abridged from this folder). |
@@ -499,8 +499,8 @@ not take, or one that is not a string, is `-32602`; reading
 `scct://map/actor/<path>` for an actor the map does not have is `-32002`.
 
 The digests were written from the wiki's raw pages; each names its source page.
-Their "Measured standards" sections and `map-variants` come from the shipped maps
-instead, and say so.
+Their "Measured standards" sections, `map-variants` and `vents` come from the
+shipped maps instead, and say so.
 `tools/mcp/build_wiki_resources.ps1` fetches the pages again and lists names and
 numbers a digest lacks, for when the wiki changes.
 

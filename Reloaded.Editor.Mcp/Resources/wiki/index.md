@@ -7,6 +7,7 @@ These digests are curated, faithful copies of the SCCT Versus Reloaded Editor wi
 - Every rule, number and gotcha is kept.
 - Values the wiki shows only in screenshots are marked "image-only".
 - Sections headed **Measured standards**, and the `map-variants` page, are not from the wiki. They hold values most shipped 2v2 (`E`) and 3v3 (`T`) maps share, where the wiki gives none.
+- The `vents` page is not from the wiki either. It holds values measured in three maps: `RiveE`, `AquaE` and `MuseD`.
 - Each page ends with **How the MCP tools apply this**: which tools write those actors and which `map_validate` rules check them.
 
 The full rule list, with severities, is `scct://rules`.
@@ -41,6 +42,7 @@ The full rule list, with severities, is `scct://rules`.
 | `map-tutorials` | `SHelpPath`, `SZoneTips`, `SEndZoneTip` (Visit a Map) |
 | `map-packaging` | File name (4 letters + `D`; `E` 2v2, `T`/`TC` 3v3), unique package base names, release file list, keep the MapsEd file |
 | `map-variants` | Not a wiki page. 2v2 (`E`) against 3v3 (`T`/`TC`): what changes, how large finished maps are, and where the measured standards are |
+| `vents` | Not a wiki page. Vents in `RiveE`, `AquaE` and `MuseD`: duct size (128 × 160, 128 × 128), one texture repeat per face, mouth height (lips 208-256), light, one-way mouths, placement and a recipe |
 
 ## Minimum viable Versus map checklist
 
@@ -108,7 +110,7 @@ A map that loads and plays in all three modes without softlocks. Each item names
 
 | You want to add | Wiki page | MCP tool (spec section for `level_build`) |
 |---|---|---|
-| Rooms, corridors, vents, stairs, doorways, lift shafts, polygon brushes | (Map Design, `scct://docs/map-design`) | `blockout` (`geometry`) |
+| Rooms, corridors, vents, stairs, doorways, lift shafts, polygon brushes | (Map Design, `scct://docs/map-design`; vents: `vents`) | `blockout` (`geometry`) |
 | `PlayerStart` / `STriggerPlayerStart` | `spawn-points` | `gameplay` (`spawns`) |
 | `SMission`, `SObjective`, terminals, flags + drop zones, bombs, sectors | `game-modes` | `gameplay` (`gameplay.story`) |
 | `SDisk` + Disk Hunt mission | `game-modes` | `gameplay` (`gameplay.diskhunt`) |

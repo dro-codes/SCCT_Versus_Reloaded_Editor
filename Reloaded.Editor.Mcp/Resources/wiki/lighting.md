@@ -172,6 +172,7 @@ Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` 
 - There is usually about one **G** light for every three or four static ones.
 - `EchelonRange`, where it is set, is 300-2000 uu on most Echelon lights: 16 of 20 in the 3v3 maps, 49 of 56 in the 2v2 maps. The longest is 3700.
 - Light count, `LightBrightness` and `LightRadius` have no common value: maps use from 159 to 1643 lights.
+- Vents are lit on their own: one weak static light for about every 560-1060 uu of duct, and no zone ambient light. See `scct://wiki/vents`.
 
 ## How the MCP tools apply this
 

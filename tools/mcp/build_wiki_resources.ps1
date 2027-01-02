@@ -14,9 +14,10 @@ param(
 # - Values the wiki only shows in screenshots are marked "image-only". The
 #   images themselves are not copied.
 # - Each digest starts with "# <title>" and "Source: <wiki URL>".
-# - A "## Measured standards" section, and the whole of map-variants.md, hold
-#   values measured from the shipped maps, not wiki text. Keep them when the
-#   wiki changes, and drop a row once the wiki states that value itself.
+# - A "## Measured standards" section, and the whole of map-variants.md and
+#   vents.md, hold values measured from the shipped maps, not wiki text. Keep
+#   them when the wiki changes, and drop a row once the wiki states that value
+#   itself.
 # - Each digest ends with "## How the MCP tools apply this". That section
 #   names the tools that write the page's actors and a "- Rules:" line of the
 #   map_validate rule ids that check them.

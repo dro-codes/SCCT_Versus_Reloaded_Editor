@@ -90,6 +90,8 @@ Not on the wiki: measured in the shipped maps (`scct://wiki/map-variants`). `T` 
 | Zones where mercs start | named, often after the room itself | 7/7 | 15/16 |
 | `BlockingVolume` | at least 5 in the map | 7/7 | 13/16 |
 
+Vents usually get their own named `ZoneInfo`, and one map also fits motion sensor volumes to its ducts: see `scct://wiki/vents`.
+
 ## How the MCP tools apply this
 
 Zones (spec `zones[{id, locationName, spaces}]`):
